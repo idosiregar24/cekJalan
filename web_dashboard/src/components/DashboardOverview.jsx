@@ -85,14 +85,24 @@ export default function DashboardOverview({
       markersLayerRef.current = L.featureGroup().addTo(map);
       mapInstanceRef.current = map;
 
-      setTimeout(() => {
-        map.invalidateSize();
-      }, 200);
+      const timer = setTimeout(() => {
+        try {
+          if (mapInstanceRef.current && mapInstanceRef.current.getContainer()) {
+            mapInstanceRef.current.invalidateSize();
+          }
+        } catch (e) {
+          // ignore premature resize
+        }
+      }, 250);
     }
 
     return () => {
       if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
+        try {
+          mapInstanceRef.current.remove();
+        } catch (e) {
+          // ignore
+        }
         mapInstanceRef.current = null;
       }
     };

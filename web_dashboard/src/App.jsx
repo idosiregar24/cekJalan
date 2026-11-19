@@ -113,7 +113,10 @@ export default function App() {
 
   // 1. Muat Data Historis dari REST API Backend
   const loadHistoricalReports = useCallback(async (baseUrl) => {
-    const url = (baseUrl || config.apiBaseUrl).replace(/\/+$/, '');
+    const isBrowser = typeof window !== 'undefined';
+    const fallbackOrigin = isBrowser && window.location.protocol.startsWith('http') ? window.location.origin : config.apiBaseUrl;
+    const targetUrl = baseUrl || fallbackOrigin;
+    const url = targetUrl.replace(/\/+$/, '');
     try {
       console.log(`[REST] Memuat data historis dari ${url}/api/reports...`);
       const res = await fetch(`${url}/api/reports`, { signal: AbortSignal.timeout(4000) });
@@ -151,11 +154,17 @@ export default function App() {
     console.log(`[MQTT] Menghubungkan ke ${config.mqttBrokerUrl}...`);
     const clientId = `cekjalan_cc_${Math.random().toString(16).substring(2, 8)}`;
 
-    const client = mqtt.connect(config.mqttBrokerUrl, {
-      clientId,
-      reconnectPeriod: 4000,
-      connectTimeout: 8000,
-    });
+    let client = null;
+    try {
+      client = mqtt.connect(config.mqttBrokerUrl, {
+        clientId,
+        reconnectPeriod: 4000,
+        connectTimeout: 8000,
+      });
+    } catch (err) {
+      console.warn('[MQTT] Tidak dapat membuka koneksi WebSocket langsung:', err.message);
+      return;
+    }
 
     client.on('connect', () => {
       setMqttConnected(true);

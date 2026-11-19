@@ -1,37 +1,61 @@
 /**
  * Manajemen Konfigurasi Web Dashboard untuk Home Server
+ * Mendukung deteksi otomatis HTTPS / WSS agar bebas dari Mixed Content Security Error
  */
 
-const STORAGE_KEY = 'cekjalan_dashboard_config';
+const STORAGE_KEY = 'cekjalan_dashboard_config_v2';
 
-export const DEFAULT_CONFIG = {
-  // Base URL REST API Backend
-  apiBaseUrl: 'http://localhost:3000',
-  // URL WebSocket Broker MQTT
-  mqttBrokerUrl: 'ws://160.187.144.142:9001/mqtt',
-  // Topik Pelaporan Jalan Rusak
-  topicRoadDamage: 'jalan/rusak/laporan',
-  // Topik GPS Tracker Existing
-  topicGps: 'gps/bs708/data',
-  // Audio Alert saat ada laporan kerusakan berat
-  soundAlerts: true,
-  // Layer Peta default: 'osm' (OpenStreetMap) | 'humanitarian' | 'satellite'
-  mapTile: 'osm',
-  // Polling data historis otomatis (dalam detik, 0 = mati)
-  autoRefreshInterval: 30,
+const isBrowser = typeof window !== 'undefined';
+const isHttps = isBrowser && window.location.protocol === 'https:';
+
+export const getDefaultConfig = () => {
+  const origin = isBrowser ? window.location.origin : 'http://localhost:3000';
+  const host = isBrowser ? window.location.host : 'localhost:8080';
+
+  // Jika dibuka di HTTPS (seperti domain https://cekjalan.idosiregar.my.id),
+  // wajib menggunakan WSS ke reverse proxy Nginx domain tersebut (/mqtt)
+  // agar browser tidak memblokir insecure WebSocket (Mixed Content)
+  const defaultMqtt = isHttps
+    ? `wss://${host}/mqtt`
+    : 'ws://160.187.144.142:9001/mqtt';
+
+  return {
+    apiBaseUrl: origin,
+    mqttBrokerUrl: defaultMqtt,
+    topicRoadDamage: 'jalan/rusak/laporan',
+    topicGps: 'gps/bs708/data',
+    soundAlerts: true,
+    mapTile: 'osm',
+    autoRefreshInterval: 30,
+  };
 };
+
+export const DEFAULT_CONFIG = getDefaultConfig();
 
 export const ConfigService = {
   load() {
+    const defaults = getDefaultConfig();
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        return { ...DEFAULT_CONFIG, ...JSON.parse(saved) };
+        const parsed = JSON.parse(saved);
+
+        // Jika halaman saat ini HTTPS, jangan izinkan nilai lama yang memakai http://localhost atau ws://
+        if (isHttps) {
+          if (parsed.apiBaseUrl && parsed.apiBaseUrl.startsWith('http://localhost')) {
+            parsed.apiBaseUrl = defaults.apiBaseUrl;
+          }
+          if (parsed.mqttBrokerUrl && parsed.mqttBrokerUrl.startsWith('ws://')) {
+            parsed.mqttBrokerUrl = defaults.mqttBrokerUrl;
+          }
+        }
+
+        return { ...defaults, ...parsed };
       }
     } catch (e) {
       console.warn('Gagal membaca konfigurasi dari localStorage:', e);
     }
-    return { ...DEFAULT_CONFIG };
+    return defaults;
   },
 
   save(newConfig) {
@@ -45,9 +69,10 @@ export const ConfigService = {
   reset() {
     try {
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem('cekjalan_dashboard_config'); // Bersihkan legacy key
     } catch (e) {
       console.error('Gagal reset konfigurasi:', e);
     }
-    return { ...DEFAULT_CONFIG };
+    return getDefaultConfig();
   },
 };

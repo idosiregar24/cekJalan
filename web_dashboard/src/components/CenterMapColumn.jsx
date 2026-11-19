@@ -54,13 +54,23 @@ export default function CenterMapColumn({
 
       // Invalidate size agar tile tidak pernah terpotong saat resize layout
       setTimeout(() => {
-        map.invalidateSize();
-      }, 200);
+        try {
+          if (mapInstanceRef.current && mapInstanceRef.current.getContainer()) {
+            mapInstanceRef.current.invalidateSize();
+          }
+        } catch (e) {
+          // ignore
+        }
+      }, 250);
     }
 
     return () => {
       if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
+        try {
+          mapInstanceRef.current.remove();
+        } catch (e) {
+          // ignore
+        }
         mapInstanceRef.current = null;
       }
     };
@@ -68,8 +78,12 @@ export default function CenterMapColumn({
 
   // Invalidate size jika ukuran container berubah
   useEffect(() => {
-    if (mapInstanceRef.current) {
-      mapInstanceRef.current.invalidateSize();
+    try {
+      if (mapInstanceRef.current && mapInstanceRef.current.getContainer()) {
+        mapInstanceRef.current.invalidateSize();
+      }
+    } catch (e) {
+      // ignore
     }
   }, [reports, selectedReport]);
 
