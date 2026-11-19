@@ -130,16 +130,17 @@ export default function MapView({
       heatPoints.push([lat, lon, weight * Math.min(report.report_count || 1, 5)]);
 
       let pinColor = '#597D20';
-      let symbol = '●';
+      let svgIcon = `<svg width="10" height="10" viewBox="0 0 24 24" fill="#FFFFFF" stroke="none"><circle cx="12" cy="12" r="7"/></svg>`;
+
       if (report.severity === 'berat') {
         pinColor = '#BE123C';
-        symbol = '!';
+        svgIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`;
       } else if (report.severity === 'sedang') {
         pinColor = '#D97706';
-        symbol = '▲';
+        svgIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
       } else if (report.status === 'selesai') {
         pinColor = '#15803D';
-        symbol = '✓';
+        svgIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
       }
 
       const pinHtml = `
@@ -148,17 +149,14 @@ export default function MapView({
             width: 28px;
             height: 28px;
             background-color: ${pinColor};
-            color: #FFFFFF;
-            border: 2.5px solid #FFFFFF;
+            border: 2px solid #FFFFFF;
             border-radius: 50%;
             box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
             display: flex;
             align-items: center;
             justify-content: center;
-            font-size: 12px;
-            font-weight: 900;
           ">
-            ${symbol}
+            ${svgIcon}
           </div>
           <div style="
             width: 0;

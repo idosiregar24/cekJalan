@@ -139,20 +139,20 @@ export default function CenterMapColumn({
 
       // Warna dan Label Marker
       let pinColor = '#597D20'; // Olive (Ringan)
-      let symbol = '●';
+      let svgIcon = `<svg width="10" height="10" viewBox="0 0 24 24" fill="#FFFFFF" stroke="none"><circle cx="12" cy="12" r="7"/></svg>`;
       let labelTingkat = 'Ringan';
 
       if (rpt.severity === 'berat') {
         pinColor = '#BE123C'; // Merah Terakota (Berat/Kritis)
-        symbol = '!';
+        svgIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`;
         labelTingkat = 'Kritis (Berat)';
       } else if (rpt.severity === 'sedang') {
         pinColor = '#D97706'; // Amber (Sedang)
-        symbol = '▲';
+        svgIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
         labelTingkat = 'Sedang';
       } else if (rpt.status === 'selesai') {
         pinColor = '#15803D'; // Hijau Sage (Selesai)
-        symbol = '✓';
+        svgIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
         labelTingkat = 'Selesai';
       }
 
@@ -391,7 +391,7 @@ export default function CenterMapColumn({
               cursor: 'pointer',
             }}
           >
-            ● Kritis ({countBerat})
+            Kritis ({countBerat})
           </button>
           <button
             onClick={() => setFilterSeverity('sedang')}
@@ -406,7 +406,7 @@ export default function CenterMapColumn({
               cursor: 'pointer',
             }}
           >
-            ▲ Sedang ({countSedang})
+            Sedang ({countSedang})
           </button>
           <button
             onClick={() => setFilterSeverity('selesai')}
@@ -421,7 +421,7 @@ export default function CenterMapColumn({
               cursor: 'pointer',
             }}
           >
-            ✓ Selesai ({countSelesai})
+            Selesai ({countSelesai})
           </button>
         </div>
 

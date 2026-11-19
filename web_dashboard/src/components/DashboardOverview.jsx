@@ -178,16 +178,17 @@ export default function DashboardOverview({
       const isSelected = active && active.id === rpt.id;
 
       let pinColor = '#597D20'; // Olive (Ringan)
-      let symbol = '●';
+      let svgIcon = `<svg width="10" height="10" viewBox="0 0 24 24" fill="#FFFFFF" stroke="none"><circle cx="12" cy="12" r="7"/></svg>`;
+
       if (rpt.severity === 'berat') {
         pinColor = '#BE123C'; // Merah (Kritis)
-        symbol = '!';
+        svgIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`;
       } else if (rpt.severity === 'sedang') {
         pinColor = '#D97706'; // Amber (Sedang)
-        symbol = '▲';
+        svgIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
       } else if (rpt.status === 'selesai') {
         pinColor = '#15803D'; // Hijau (Selesai)
-        symbol = '✓';
+        svgIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
       }
 
       const pinHtml = `
@@ -196,19 +197,16 @@ export default function DashboardOverview({
             width: ${isSelected ? '32px' : '26px'};
             height: ${isSelected ? '32px' : '26px'};
             background-color: ${pinColor};
-            color: #FFFFFF;
-            border: 2.5px solid #FFFFFF;
+            border: 2px solid #FFFFFF;
             border-radius: 50%;
             box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
             display: flex;
             align-items: center;
             justify-content: center;
-            font-size: ${isSelected ? '14px' : '11px'};
-            font-weight: 900;
             transition: transform 0.2s ease;
             ${isSelected ? 'transform: scale(1.15);' : ''}
           ">
-            ${symbol}
+            ${svgIcon}
           </div>
           <div style="
             width: 0;
@@ -369,8 +367,9 @@ export default function DashboardOverview({
             <div style={{ fontSize: '24px', fontWeight: '800', color: '#111827', lineHeight: 1.2 }}>
               {reports.length} <span style={{ fontSize: '12px', fontWeight: '600', color: '#6B7280' }}>Titik</span>
             </div>
-            <div style={{ fontSize: '10.5px', color: '#597D20', marginTop: '2px', fontWeight: '600' }}>
-              ✓ Tersebar di DKI Jakarta
+            <div style={{ fontSize: '10.5px', color: '#597D20', marginTop: '2px', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <CheckCircle2 size={11} color="#597D20" strokeWidth={2.5} />
+              <span>Tersebar di DKI Jakarta</span>
             </div>
           </div>
         </div>
@@ -501,67 +500,157 @@ export default function DashboardOverview({
               </div>
             </div>
 
-            {/* Filter Pills */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            {/* Filter Bar (Modern Enterprise SaaS Segmented Control) */}
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                background: '#F3F4F6',
+                padding: '3px',
+                borderRadius: '8px',
+                border: '1px solid #E5E7EB',
+                flexWrap: 'wrap',
+              }}
+            >
+              {/* Semua */}
               <button
                 onClick={() => setFilterSeverity('semua')}
                 style={{
-                  padding: '4px 9px',
-                  borderRadius: '9999px',
-                  border: 'none',
-                  background: filterSeverity === 'semua' ? '#111827' : '#F3F4F6',
-                  color: filterSeverity === 'semua' ? '#FFFFFF' : '#4B5563',
-                  fontSize: '11px',
-                  fontWeight: '700',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '4px 10px',
+                  borderRadius: '6px',
+                  border: filterSeverity === 'semua' ? '1px solid rgba(0,0,0,0.08)' : '1px solid transparent',
+                  background: filterSeverity === 'semua' ? '#FFFFFF' : 'transparent',
+                  color: filterSeverity === 'semua' ? '#111827' : '#6B7280',
+                  boxShadow: filterSeverity === 'semua' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  fontSize: '11.5px',
+                  fontWeight: filterSeverity === 'semua' ? '700' : '600',
                   cursor: 'pointer',
+                  transition: 'all 0.15s ease',
                 }}
               >
-                Semua
+                <Layers size={13} color={filterSeverity === 'semua' ? '#111827' : '#9CA3AF'} />
+                <span>Semua</span>
+                <span
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: '700',
+                    padding: '1px 5px',
+                    borderRadius: '9999px',
+                    background: filterSeverity === 'semua' ? '#F3F4F6' : '#E5E7EB',
+                    color: filterSeverity === 'semua' ? '#111827' : '#6B7280',
+                  }}
+                >
+                  {reports.length}
+                </span>
               </button>
+
+              {/* Kritis */}
               <button
                 onClick={() => setFilterSeverity('berat')}
                 style={{
-                  padding: '4px 9px',
-                  borderRadius: '9999px',
-                  border: 'none',
-                  background: filterSeverity === 'berat' ? '#BE123C' : '#FFE4E6',
-                  color: filterSeverity === 'berat' ? '#FFFFFF' : '#BE123C',
-                  fontSize: '11px',
-                  fontWeight: '700',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '4px 10px',
+                  borderRadius: '6px',
+                  border: filterSeverity === 'berat' ? '1px solid #FECDD3' : '1px solid transparent',
+                  background: filterSeverity === 'berat' ? '#FFFFFF' : 'transparent',
+                  color: filterSeverity === 'berat' ? '#BE123C' : '#6B7280',
+                  boxShadow: filterSeverity === 'berat' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  fontSize: '11.5px',
+                  fontWeight: filterSeverity === 'berat' ? '700' : '600',
                   cursor: 'pointer',
+                  transition: 'all 0.15s ease',
                 }}
               >
-                ● Kritis ({countBerat})
+                <AlertCircle size={13} color={filterSeverity === 'berat' ? '#BE123C' : '#EF4444'} strokeWidth={2.2} />
+                <span>Kritis</span>
+                <span
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: '700',
+                    padding: '1px 5px',
+                    borderRadius: '9999px',
+                    background: '#FFE4E6',
+                    color: '#BE123C',
+                  }}
+                >
+                  {countBerat}
+                </span>
               </button>
+
+              {/* Sedang */}
               <button
                 onClick={() => setFilterSeverity('sedang')}
                 style={{
-                  padding: '4px 9px',
-                  borderRadius: '9999px',
-                  border: 'none',
-                  background: filterSeverity === 'sedang' ? '#D97706' : '#FEF3C7',
-                  color: filterSeverity === 'sedang' ? '#FFFFFF' : '#B45309',
-                  fontSize: '11px',
-                  fontWeight: '700',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '4px 10px',
+                  borderRadius: '6px',
+                  border: filterSeverity === 'sedang' ? '1px solid #FDE68A' : '1px solid transparent',
+                  background: filterSeverity === 'sedang' ? '#FFFFFF' : 'transparent',
+                  color: filterSeverity === 'sedang' ? '#B45309' : '#6B7280',
+                  boxShadow: filterSeverity === 'sedang' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  fontSize: '11.5px',
+                  fontWeight: filterSeverity === 'sedang' ? '700' : '600',
                   cursor: 'pointer',
+                  transition: 'all 0.15s ease',
                 }}
               >
-                ▲ Sedang ({countSedang})
+                <AlertTriangle size={13} color={filterSeverity === 'sedang' ? '#B45309' : '#F59E0B'} strokeWidth={2.2} />
+                <span>Sedang</span>
+                <span
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: '700',
+                    padding: '1px 5px',
+                    borderRadius: '9999px',
+                    background: '#FEF3C7',
+                    color: '#B45309',
+                  }}
+                >
+                  {countSedang}
+                </span>
               </button>
+
+              {/* Selesai */}
               <button
                 onClick={() => setFilterSeverity('selesai')}
                 style={{
-                  padding: '4px 9px',
-                  borderRadius: '9999px',
-                  border: 'none',
-                  background: filterSeverity === 'selesai' ? '#15803D' : '#DCFCE7',
-                  color: filterSeverity === 'selesai' ? '#FFFFFF' : '#15803D',
-                  fontSize: '11px',
-                  fontWeight: '700',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '4px 10px',
+                  borderRadius: '6px',
+                  border: filterSeverity === 'selesai' ? '1px solid #BBF7D0' : '1px solid transparent',
+                  background: filterSeverity === 'selesai' ? '#FFFFFF' : 'transparent',
+                  color: filterSeverity === 'selesai' ? '#15803D' : '#6B7280',
+                  boxShadow: filterSeverity === 'selesai' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  fontSize: '11.5px',
+                  fontWeight: filterSeverity === 'selesai' ? '700' : '600',
                   cursor: 'pointer',
+                  transition: 'all 0.15s ease',
                 }}
               >
-                ✓ Selesai ({countSelesai})
+                <CheckCircle2 size={13} color={filterSeverity === 'selesai' ? '#15803D' : '#22C55E'} strokeWidth={2.2} />
+                <span>Selesai</span>
+                <span
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: '700',
+                    padding: '1px 5px',
+                    borderRadius: '9999px',
+                    background: '#DCFCE7',
+                    color: '#15803D',
+                  }}
+                >
+                  {countSelesai}
+                </span>
               </button>
             </div>
           </div>
@@ -788,21 +877,33 @@ export default function DashboardOverview({
               </div>
             </div>
 
-            {/* Checklist Singkat */}
+            {/* Metadata Ringkas Insiden */}
             <div
               style={{
                 background: '#F8F9FA',
                 borderRadius: '8px',
-                padding: '8px 12px',
+                padding: '10px 12px',
                 fontSize: '11px',
                 color: '#374151',
                 lineHeight: 1.6,
                 border: '1px solid #E5E7EB',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px',
               }}
             >
-              <div>• Dukungan: <strong>{active.report_count || 1} pelapor terverifikasi</strong></div>
-              <div>• Jalur: <strong>Lajur Lambat (Kiri)</strong></div>
-              <div>• Radius AI Spasial: <strong>Valid (PostGIS 10 meter)</strong></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: '#6B7280' }}>Dukungan Warga:</span>
+                <span style={{ fontWeight: '700', color: '#111827' }}>{active.report_count || 1} pelapor</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: '#6B7280' }}>Posisi Lajur:</span>
+                <span style={{ fontWeight: '700', color: '#111827' }}>Lajur Lambat (Kiri)</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: '#6B7280' }}>Radius Spasial:</span>
+                <span style={{ fontWeight: '700', color: '#15803D' }}>Valid (PostGIS 10m)</span>
+              </div>
             </div>
 
             {/* Action Buttons */}

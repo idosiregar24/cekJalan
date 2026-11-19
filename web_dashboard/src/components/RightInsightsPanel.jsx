@@ -94,9 +94,13 @@ export default function RightInsightsPanel({
               borderRadius: '9999px',
               background: '#EFF6E0',
               color: '#597D20',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
             }}
           >
-            ● Real-time Stream
+            <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#597D20' }} />
+            <span>Real-time Stream</span>
           </span>
         </div>
 

@@ -463,8 +463,9 @@ export default function SettingsView({ config, onSave, onReset }) {
             </div>
           </div>
 
-          <div style={{ marginTop: '14px', paddingTop: '10px', borderTop: '1px solid #F1F3F5', fontSize: '11.5px', color: '#15803D', fontWeight: '600' }}>
-            ✓ Terintegrasi dengan Spatial Deduplication (PostGIS 10 meter)
+          <div style={{ marginTop: '14px', paddingTop: '10px', borderTop: '1px solid #F1F3F5', fontSize: '11.5px', color: '#15803D', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <CheckCircle2 size={13} color="#15803D" strokeWidth={2.5} />
+            <span>Terintegrasi dengan Spatial Deduplication (PostGIS 10 meter)</span>
           </div>
         </div>
       </div>
