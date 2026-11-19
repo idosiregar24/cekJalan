@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'config/app_config.dart';
 import 'screens/create_report_screen.dart';
 import 'screens/home_screen.dart';
@@ -11,6 +12,13 @@ import 'widgets/floating_pill_nav.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Inisialisasi format tanggal lokal (Bahasa Indonesia)
+  try {
+    await initializeDateFormatting('id_ID', null);
+  } catch (e) {
+    debugPrint('[INIT] Gagal memuat locale id_ID: $e');
+  }
 
   // Atur status bar transparan dan ikon gelap
   SystemChrome.setSystemUIOverlayStyle(

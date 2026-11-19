@@ -20,10 +20,21 @@ class ReportDetailSheet extends StatelessWidget {
     );
   }
 
+  String _formatDateTime(DateTime dt) {
+    try {
+      return DateFormat('dd MMM yyyy, HH:mm', 'id_ID').format(dt);
+    } catch (_) {
+      try {
+        return DateFormat('dd MMM yyyy, HH:mm').format(dt);
+      } catch (_) {
+        return '${dt.day}/${dt.month}/${dt.year} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final dateFormat = DateFormat('dd MMM yyyy, HH:mm', 'id_ID');
-    final formattedTime = dateFormat.format(report.createdAt);
+    final formattedTime = _formatDateTime(report.createdAt);
 
     PastelColorType headerColorType;
     Color statusBadgeColor;

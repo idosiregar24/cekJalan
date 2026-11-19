@@ -447,9 +447,20 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  String _formatDateTime(DateTime dt) {
+    try {
+      return DateFormat('dd MMM yyyy, HH:mm', 'id_ID').format(dt);
+    } catch (_) {
+      try {
+        return DateFormat('dd MMM yyyy, HH:mm').format(dt);
+      } catch (_) {
+        return '${dt.day}/${dt.month}/${dt.year} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+      }
+    }
+  }
+
   Widget _buildActiveReportCard(ReportModel report) {
-    final dateFormat = DateFormat('dd MMM yyyy, HH:mm', 'id_ID');
-    final formattedTime = dateFormat.format(report.createdAt);
+    final formattedTime = _formatDateTime(report.createdAt);
 
     return PastelCard(
       colorType: PastelColorType.pink,
@@ -707,7 +718,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildThumbnail(ReportModel report) {
     if (report.localPhotoPath != null && File(report.localPhotoPath!).existsSync()) {
-      return Image.file(File(report.localPhotoPath!), fit: BoxFit.cover);
+      return Image.file(
+        File(report.localPhotoPath!),
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => Container(
+          color: const Color(0xFFFFD1D8),
+          child: const Icon(Icons.image_outlined, color: AppTheme.accentPink),
+        ),
+      );
     } else if (report.photoUrl.isNotEmpty) {
       return Image.network(
         report.photoUrl,

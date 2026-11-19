@@ -9,8 +9,8 @@ class AppConfig extends ChangeNotifier {
   factory AppConfig() => _instance;
   AppConfig._internal();
 
-  // Nilai Default Sistem (Konteks Sistem Existing)
-  static const String defaultApiBaseUrl = 'http://160.187.144.142:3000';
+  // Nilai Default Sistem (Domain Produksi Cloudflare)
+  static const String defaultApiBaseUrl = 'https://cekjalan.idosiregar.my.id';
   static const String defaultMqttBroker = '160.187.144.142';
   static const int defaultMqttPort = 9001;
   static const String defaultMqttTopic = 'jalan/rusak/laporan';
