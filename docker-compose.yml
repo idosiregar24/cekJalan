@@ -23,15 +23,15 @@ services:
     container_name: cekjalan-backend
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "${BACKEND_PORT:-3001}:3000"
     environment:
       - PORT=3000
       - HOST=0.0.0.0
-      - SERVER_BASE_URL=http://localhost:3000
-      # Hubungkan ke broker MQTT Anda
+      - SERVER_BASE_URL=http://localhost:3001
+      # Hubungkan ke broker MQTT
       - MQTT_BROKER_URL=mqtt://160.187.144.142:1883
       - MQTT_TOPIC=jalan/rusak/laporan
-      # Hubungkan ke PostGIS di bawah jika diaktifkan
+      # Hubungkan ke kontainer PostGIS di internal docker network
       - DATABASE_URL=postgres://postgres:postgres@db:5432/cekjalan_db
       - SPATIAL_DEDUP_RADIUS_METERS=10.0
       - MAX_REPORTS_PER_HOUR=5
@@ -52,7 +52,7 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: cekjalan_db
     ports:
-      - "5432:5432"
+      - "${DB_PORT:-5433}:5432"
     volumes:
       - postgis_data:/var/lib/postgresql/data
       - ./backend/schema.sql:/docker-entrypoint-initdb.d/init.sql
