@@ -1,0 +1,67 @@
+version: '3.8'
+
+services:
+  # 1. Web Dashboard (Frontend React + Nginx Alpine)
+  dashboard:
+    build:
+      context: ./web_dashboard
+      dockerfile: Dockerfile
+    container_name: cekjalan-dashboard
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    networks:
+      - cekjalan-network
+
+  # 2. REST API & MQTT Publisher Backend (Node.js)
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: cekjalan-backend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - HOST=0.0.0.0
+      - SERVER_BASE_URL=http://localhost:3000
+      # Hubungkan ke broker MQTT Anda
+      - MQTT_BROKER_URL=mqtt://160.187.144.142:1883
+      - MQTT_TOPIC=jalan/rusak/laporan
+      # Hubungkan ke PostGIS di bawah jika diaktifkan
+      - DATABASE_URL=postgres://postgres:postgres@db:5432/cekjalan_db
+      - SPATIAL_DEDUP_RADIUS_METERS=10.0
+      - MAX_REPORTS_PER_HOUR=5
+    volumes:
+      - ./backend/uploads:/app/uploads
+    depends_on:
+      - db
+    networks:
+      - cekjalan-network
+
+  # 3. Database PostgreSQL + PostGIS Spasial
+  db:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: cekjalan-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: cekjalan_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgis_data:/var/lib/postgresql/data
+      - ./backend/schema.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - cekjalan-network
+
+networks:
+  cekjalan-network:
+    driver: bridge
+
+volumes:
+  postgis_data:

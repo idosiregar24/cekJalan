@@ -1,0 +1,29 @@
+{
+  "name": "cekjalan-backend",
+  "version": "1.0.0",
+  "description": "Backend API & MQTT Real-time Service untuk Sistem Pelaporan Jalan Rusak Publik",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.1",
+    "mqtt": "^5.10.1",
+    "multer": "^1.4.5-lts.1",
+    "pg": "^8.13.1",
+    "uuid": "^10.0.0"
+  },
+  "keywords": [
+    "cekjalan",
+    "pothole",
+    "mqtt",
+    "postgis",
+    "iot",
+    "osm"
+  ],
+  "author": "Antigravity",
+  "license": "MIT"
+}

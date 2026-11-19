@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CekJalan - Dashboard Pemantau Peta Real-time (Leaflet + MQTT)</title>
+
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />  
+
+  <!-- Google Fonts: Plus Jakarta Sans -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- MQTT.js over WebSocket -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <!-- Leaflet JS -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    body, html {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #F8F9FB;
+    }
+
+    #map {
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+    }
+
+    /* Floating Header Overlay */
+    .top-bar {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      right: 20px;
+      z-index: 1000;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .brand-card {
+      pointer-events: auto;
+      background: rgba(255, 255, 255, 0.95);
+      backdrop-filter: blur(12px);
+      padding: 14px 22px;
+      border-radius: 20px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.6);
+    }
+
+    .brand-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 14px;
+      background: #FFE6E9;
+      color: #E83D60;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      font-weight: 800;
+    }
+
+    .brand-title {
+      font-size: 17px;
+      font-weight: 800;
+      color: #1A1A1E;
+      letter-spacing: -0.3px;
+    }
+
+    .brand-subtitle {
+      font-size: 11.5px;
+      color: #71717A;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background-color: #E83D60;
+      transition: background-color 0.3s;
+    }
+
+    .status-dot.connected {
+      background-color: #10B981;
+      box-shadow: 0 0 10px #10B981;
+    }
+
+    .filter-pills {
+      pointer-events: auto;
+      display: flex;
+      gap: 8px;
+      background: rgba(25, 25, 30, 0.9);
+      backdrop-filter: blur(12px);
+      padding: 6px;
+      border-radius: 40px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
+    }
+
+    .pill-btn {
+      border: none;
+      background: transparent;
+      color: #A1A1AA;
+      padding: 8px 16px;
+      border-radius: 30px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .pill-btn:hover {
+      color: #FFFFFF;
+    }
+
+    .pill-btn.active {
+      background: #FFFFFF;
+      color: #18181B;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    }
+
+    /* Floating Stats Bar at Bottom */
+    .bottom-stats-bar {
+      position: absolute;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 1000;
+      display: flex;
+      gap: 12px;
+      pointer-events: auto;
+      max-width: 95vw;
+      overflow-x: auto;
+    }
+
+    .stat-card {
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(12px);
+      padding: 12px 18px;
+      border-radius: 20px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.8);
+      min-width: 140px;
+    }
+
+    .stat-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+    }
+
+    .stat-badge.pink { background: #FFE6E9; color: #E83D60; }
+    .stat-badge.amber { background: #FFF3D6; color: #D97706; }
+    .stat-badge.green { background: #D4F4E2; color: #059669; }
+    .stat-badge.purple { background: #F3E8FF; color: #7C3AED; }
+
+    .stat-info .stat-value {
+      font-size: 18px;
+      font-weight: 800;
+      color: #18181B;
+      line-height: 1.1;
+    }
+
+    .stat-info .stat-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #71717A;
+      margin-top: 2px;
+    }
+
+    /* Custom Leaflet Markers */
+    .marker-pin {
+      width: 38px;
+      height: 38px;
+      border-radius: 50% 50% 50% 0;
+      position: absolute;
+      transform: rotate(-45deg);
+      left: 50%;
+      top: 50%;
+      margin: -24px 0 0 -19px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      border: 2px solid #FFFFFF;
+      transition: transform 0.2s ease;
+    }
+
+    .marker-pin:hover {
+      transform: rotate(-45deg) scale(1.15);
+    }
+
+    .marker-pin.severe { background: #E83D60; }
+    .marker-pin.moderate { background: #F59E0B; }
+    .marker-pin.minor { background: #10B981; }
+    .marker-pin.gps { background: #2563EB; }
+
+    .marker-pin-inner {
+      transform: rotate(45deg);
+      font-size: 15px;
+      color: #FFFFFF;
+      font-weight: bold;
+    }
+
+    /* Popup Custom Styling */
+    .leaflet-popup-content-wrapper {
+      padding: 0;
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 15px 35px rgba(0, 0, 0, 0.16);
+      border: 1px solid rgba(0, 0, 0, 0.05);
+    }
+
+    .leaflet-popup-content {
+      margin: 0;
+      line-height: 1.4;
+      width: 280px !important;
+    }
+
+    .popup-card {
+      font-size: 13px;
+      color: #1F2937;
+    }
+
+    .popup-photo-container {
+      position: relative;
+      width: 100%;
+      height: 150px;
+      background: #E5E7EB;
+      overflow: hidden;
+    }
+
+    .popup-photo {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .popup-photo-fallback {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #F3F4F6;
+      color: #9CA3AF;
+      font-size: 12px;
+      gap: 6px;
+    }
+
+    .popup-badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      backdrop-filter: blur(8px);
+    }
+
+    .badge-menunggu { background: #FFE6E9; color: #E83D60; }
+    .badge-diproses { background: #FFF3D6; color: #D97706; }
+    .badge-selesai { background: #D4F4E2; color: #059669; }
+
+    .popup-count-badge {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: rgba(24, 24, 27, 0.85);
+      color: #FFFFFF;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 700;
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .popup-body {
+      padding: 16px;
+      background: #FFFFFF;
+    }
+
+    .popup-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 6px;
+    }
+
+    .popup-code {
+      font-size: 15px;
+      font-weight: 800;
+      color: #111827;
+    }
+
+    .popup-severity {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 12px;
+      text-transform: capitalize;
+    }
+
+    .sev-berat { background: #FEE2E2; color: #DC2626; }
+    .sev-sedang { background: #FEF3C7; color: #D97706; }
+    .sev-ringan { background: #D1FAE5; color: #059669; }
+
+    .popup-address {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #4B5563;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .popup-desc {
+      font-size: 12px;
+      color: #6B7280;
+      margin-bottom: 10px;
+      background: #F9FAFB;
+      padding: 8px 10px;
+      border-radius: 10px;
+    }
+
+    .popup-footer {
+      font-size: 10.5px;
+      color: #9CA3AF;
+      display: flex;
+      justify-content: space-between;
+      border-top: 1px solid #F3F4F6;
+      padding-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <!-- Floating Top Navigation -->
+  <div class="top-bar">
+    <div class="brand-card">
+      <div class="brand-icon">⚠️</div>
+      <div>
+        <div class="brand-title">CekJalan Monitor</div>
+        <div class="brand-subtitle">
+          <span id="mqtt-dot" class="status-dot"></span>
+          <span id="mqtt-status-text">Menghubungkan MQTT...</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Status Filters -->
+    <div class="filter-pills">
+      <button class="pill-btn active" onclick="setFilter('semua')">Semua</button>
+      <button class="pill-btn" onclick="setFilter('menunggu')">Menunggu</button>
+      <button class="pill-btn" onclick="setFilter('diproses')">Diproses</button>
+      <button class="pill-btn" onclick="setFilter('selesai')">Selesai</button>
+    </div>
+  </div>
+
+  <!-- Map Container -->
+  <div id="map"></div>
+
+  <!-- Bottom Floating Stats Bar -->
+  <div class="bottom-stats-bar">
+    <div class="stat-card">
+      <div class="stat-badge pink">⚠️</div>
+      <div class="stat-info">
+        <div class="stat-value" id="count-total">0</div>
+        <div class="stat-label">Total Rusak</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-badge amber">⏳</div>
+      <div class="stat-info">
+        <div class="stat-value" id="count-menunggu">0</div>
+        <div class="stat-label">Menunggu</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-badge purple">⚙️</div>
+      <div class="stat-info">
+        <div class="stat-value" id="count-diproses">0</div>
+        <div class="stat-label">Diproses</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-badge green">✅</div>
+      <div class="stat-info">
+        <div class="stat-value" id="count-selesai">0</div>
+        <div class="stat-label">Selesai</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-badge pink" style="background:#DBEAFE; color:#2563EB;">🛰️</div>
+      <div class="stat-info">
+        <div class="stat-value" id="count-gps">0</div>
+        <div class="stat-label">GPS Tracker</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ====================================================================
+    // KONFIGURASI SISTEM
+    // ====================================================================
+    const CONFIG = {
+      // Broker MQTT over WebSocket
+      mqttBroker: 'ws://160.187.144.142:9001/mqtt',
+      // Topik Laporan Jalan Rusak (Publik)
+      topicRoadDamage: 'jalan/rusak/laporan',
+      // Topik GPS Tracker Existing
+      topicGpsExisting: 'gps/bs708/data',
+      // Base URL REST API untuk data historis awal
+      apiBaseUrl: 'http://160.187.144.142:3000', // atau http://localhost:3000
+    };
+
+    // 1. Inisialisasi Peta Leaflet (Light Minimalist Theme)
+    const map = L.map('map', {
+      zoomControl: false,
+    }).setView([-6.2088, 106.8456], 13); // Default Jakarta
+
+    L.control.zoom({ position: 'topright' }).addTo(map);
+
+    // Gunakan OpenStreetMap Standard Tile Layer (Gratis, Tanpa API Key)
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    }).addTo(map);
+
+    // Penyimpanan Marker
+    const markers = new Map(); // id -> L.Marker
+    const reportsData = new Map(); // id -> normalized report object
+    let currentFilter = 'semua';
+    let gpsDeviceCount = 0;
+
+    // ====================================================================
+    // 2. PEMBARUAN FUNGSI: normalizeMessage()
+    // Menangani payload dari jalan/rusak/laporan DAN gps/bs708/data
+    // ====================================================================
+    function normalizeMessage(topic, payloadRaw) {
+      let parsed = {};
+      try {
+        parsed = typeof payloadRaw === 'string' ? JSON.parse(payloadRaw) : payloadRaw;
+      } catch (e) {
+        console.error('Gagal parse JSON MQTT payload:', e);
+        return null;
+      }
+
+      // Deteksi Tipe Pesan berdasarkan Topik atau Payload
+      if (topic === CONFIG.topicRoadDamage || parsed.report_id || parsed.severity) {
+        // --- TIPE: LAPORAN JALAN RUSAK PUBLIK ---
+        return {
+          type: 'road_damage',
+          id: parsed.report_id || parsed.id || `RPT-${Date.now()}`,
+          short_code: parsed.short_code || '#RPT-BARU',
+          device_id: parsed.device_id || 'Anonim',
+          latitude: parseFloat(parsed.latitude),
+          longitude: parseFloat(parsed.longitude),
+          address: parsed.address || 'Lokasi jalan publik',
+          severity: parsed.severity || 'sedang',
+          description: parsed.description || 'Tidak ada catatan tambahan.',
+          photo_url: parsed.photo_url || '',
+          report_count: parsed.report_count || 1,
+          status: parsed.status || 'menunggu',
+          timestamp: parsed.timestamp || new Date().toISOString(),
+        };
+      } else if (topic === CONFIG.topicGpsExisting || parsed.gps_quality !== undefined) {
+        // --- TIPE: GPS TRACKER EXISTING (bs708) ---
+        return {
+          type: 'gps_tracker',
+          id: parsed.device_id || 'GPS-BS708',
+          device_id: parsed.device_id || 'BS708-Tracker',
+          latitude: parseFloat(parsed.latitude),
+          longitude: parseFloat(parsed.longitude),
+          altitude: parsed.altitude || 0,
+          satellites: parsed.satellites || 0,
+          gps_quality: parsed.gps_quality || 1,
+          speed: parsed.speed || 0,
+          timestamp: parsed.timestamp || new Date().toISOString(),
+        };
+      }
+
+      return null;
+    }
+
+    // ====================================================================
+    // 3. PEMBARUAN FUNGSI: pointPopup()
+    // Menghasilkan UI Popup Leaflet interaktif dengan Foto, Badge, Pelapor
+    // ====================================================================
+    function pointPopup(data) {
+      if (data.type === 'road_damage') {
+        const timeFormatted = new Date(data.timestamp).toLocaleString('id-ID', {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        });
+
+        const statusClass = `badge-${data.status.toLowerCase()}`;
+        const severityClass = `sev-${data.severity.toLowerCase()}`;
+
+        const photoHtml = data.photo_url
+          ? `<img src="${data.photo_url}" class="popup-photo" alt="Foto Kerusakan" onerror="this.parentElement.innerHTML='<div class=\\'popup-photo-fallback\\'>📷 Gagal memuat foto</div>'" />`
+          : `<div class="popup-photo-fallback"><span>📷</span><span>Tidak ada foto</span></div>`;
+
+        return `
+          <div class="popup-card">
+            <div class="popup-photo-container">
+              ${photoHtml}
+              <div class="popup-badge ${statusClass}">${data.status}</div>
+              <div class="popup-count-badge">👥 ${data.report_count} Pelapor</div>
+            </div>
+            <div class="popup-body">
+              <div class="popup-header">
+                <span class="popup-code">${data.short_code}</span>
+                <span class="popup-severity ${severityClass}">${data.severity}</span>
+              </div>
+              <div class="popup-address">📍 ${data.address}</div>
+              <div class="popup-desc">${data.description}</div>
+              <div class="popup-footer">
+                <span>Pelapor: ${data.device_id.substring(0, 10)}...</span>
+                <span>${timeFormatted}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        // Popup untuk GPS Tracker Existing
+        return `
+          <div class="popup-card" style="padding: 16px;">
+            <div style="font-weight: 800; font-size: 15px; margin-bottom: 8px; color: #2563EB;">
+              🛰️ Tracker: ${data.device_id}
+            </div>
+            <div style="font-size: 12px; color: #4B5563; line-height: 1.6;">
+              <div><strong>Koordinat:</strong> ${data.latitude.toFixed(6)}, ${data.longitude.toFixed(6)}</div>
+              <div><strong>Ketinggian:</strong> ${data.altitude} m</div>
+              <div><strong>Satelit:</strong> ${data.satellites} sat</div>
+              <div><strong>Kualitas GPS:</strong> ${data.gps_quality}</div>
+              <div><strong>Update:</strong> ${new Date(data.timestamp).toLocaleTimeString('id-ID')}</div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // Helper Pembuat Custom Icon Marker Leaflet
+    function createCustomMarkerIcon(data) {
+      if (data.type === 'road_damage') {
+        const severityClass =
+          data.severity === 'berat' ? 'severe' : data.severity === 'sedang' ? 'moderate' : 'minor';
+        const iconChar = data.severity === 'berat' ? '!' : '⚠';
+
+        return L.divIcon({
+          className: 'custom-div-icon',
+          html: `
+            <div class="marker-pin ${severityClass}">
+              <span class="marker-pin-inner">${iconChar}</span>
+            </div>
+          `,
+          iconSize: [38, 38],
+          iconAnchor: [19, 38],
+          popupAnchor: [0, -38],
+        });
+      } else {
+        return L.divIcon({
+          className: 'custom-div-icon',
+          html: `
+            <div class="marker-pin gps">
+              <span class="marker-pin-inner">🛰</span>
+            </div>
+          `,
+          iconSize: [38, 38],
+          iconAnchor: [19, 38],
+          popupAnchor: [0, -38],
+        });
+      }
+    }
+
+    // Update atau Tambah Titik ke Peta
+    function upsertPoint(data, shouldPan = false) {
+      if (!data || isNaN(data.latitude) || isNaN(data.longitude)) return;
+
+      reportsData.set(data.id, data);
+
+      let marker = markers.get(data.id);
+      const icon = createCustomMarkerIcon(data);
+      const popupContent = pointPopup(data);
+
+      if (marker) {
+        marker.setLatLng([data.latitude, data.longitude]);
+        marker.setIcon(icon);
+        marker.setPopupContent(popupContent);
+      } else {
+        marker = L.marker([data.latitude, data.longitude], { icon: icon })
+          .bindPopup(popupContent, { maxWidth: 300, minWidth: 260 });
+        marker.addTo(map);
+        markers.set(data.id, marker);
+      }
+
+      applyFilterVisibility(marker, data);
+      updateStatsCards();
+
+      if (shouldPan) {
+        map.panTo([data.latitude, data.longitude]);
+      }
+    }
+
+    // Filter Visibility
+    function applyFilterVisibility(marker, data) {
+      if (data.type !== 'road_damage') return;
+      if (currentFilter === 'semua' || data.status.toLowerCase() === currentFilter) {
+        marker.getElement()?.style && (marker.getElement().style.display = '');
+      } else {
+        marker.getElement()?.style && (marker.getElement().style.display = 'none');
+      }
+    }
+
+    function setFilter(filterName) {
+      currentFilter = filterName.toLowerCase();
+      document.querySelectorAll('.pill-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.innerText.toLowerCase() === filterName);
+      });
+
+      reportsData.forEach((data, id) => {
+        const marker = markers.get(id);
+        if (marker) applyFilterVisibility(marker, data);
+      });
+    }
+
+    // Update Statistik Bawah
+    function updateStatsCards() {
+      let total = 0, menunggu = 0, diproses = 0, selesai = 0, gps = 0;
+
+      reportsData.forEach((data) => {
+        if (data.type === 'road_damage') {
+          total++;
+          const st = data.status.toLowerCase();
+          if (st === 'menunggu') menunggu++;
+          else if (st === 'diproses') diproses++;
+          else if (st === 'selesai') selesai++;
+        } else {
+          gps++;
+        }
+      });
+
+      document.getElementById('count-total').innerText = total;
+      document.getElementById('count-menunggu').innerText = menunggu;
+      document.getElementById('count-diproses').innerText = diproses;
+      document.getElementById('count-selesai').innerText = selesai;
+      document.getElementById('count-gps').innerText = gps;
+    }
+
+    // ====================================================================
+    // 4. MEMUAT DATA HISTORIS DARI GET /api/reports SAAT AWAL BUKA
+    // ====================================================================
+    async function loadHistoricalReports() {
+      const endpoints = [
+        `${CONFIG.apiBaseUrl}/api/reports`,
+        'http://localhost:3000/api/reports',
+      ];
+
+      for (const url of endpoints) {
+        try {
+          console.log(`Mencoba memuat data historis dari: ${url}`);
+          const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+          if (!res.ok) continue;
+          const json = await res.json();
+          if (json.success && Array.isArray(json.data)) {
+            console.log(`Berhasil memuat ${json.data.length} laporan historis.`);
+            json.data.forEach((item) => {
+              const normalized = normalizeMessage(CONFIG.topicRoadDamage, item);
+              if (normalized) upsertPoint(normalized, false);
+            });
+            break;
+          }
+        } catch (err) {
+          console.warn(`Gagal memuat dari ${url}:`, err.message);
+        }
+      }
+    }
+
+    // ====================================================================
+    // 5. KONEKSI MQTT over WebSocket
+    // ====================================================================
+    function initMqttClient() {
+      const dot = document.getElementById('mqtt-dot');
+      const statusText = document.getElementById('mqtt-status-text');
+
+      console.log(`Menghubungkan MQTT via WebSocket ke ${CONFIG.mqttBroker}...`);
+      const client = mqtt.connect(CONFIG.mqttBroker, {
+        keepalive: 30,
+        clientId: 'leaflet_monitor_' + Math.random().toString(16).substring(2, 8),
+        reconnectPeriod: 4000,
+        connectTimeout: 10000,
+      });
+
+      client.on('connect', () => {
+        dot.classList.add('connected');
+        statusText.innerText = 'Real-time MQTT Terhubung';
+        console.log('[MQTT-WS] Berhasil terhubung.');
+
+        // Subscribe ke Topik Baru (Laporan Jalan Rusak)
+        client.subscribe(CONFIG.topicRoadDamage, (err) => {
+          if (!err) console.log(`[MQTT-WS] Subscribe sukses: ${CONFIG.topicRoadDamage}`);
+        });
+
+        // Subscribe ke Topik Existing (GPS Tracker)
+        client.subscribe(CONFIG.topicGpsExisting, (err) => {
+          if (!err) console.log(`[MQTT-WS] Subscribe sukses: ${CONFIG.topicGpsExisting}`);
+        });
+      });
+
+      client.on('message', (topic, message) => {
+        const payloadStr = message.toString();
+        console.log(`[MQTT IN] ${topic}:`, payloadStr);
+
+        const normalized = normalizeMessage(topic, payloadStr);
+        if (normalized) {
+          upsertPoint(normalized, true);
+        }
+      });
+
+      client.on('error', (err) => {
+        dot.classList.remove('connected');
+        statusText.innerText = 'Koneksi Terputus';
+        console.warn('[MQTT-WS] Kesalahan koneksi:', err);
+      });
+
+      client.on('offline', () => {
+        dot.classList.remove('connected');
+        statusText.innerText = 'Broker Offline';
+      });
+    }
+
+    // Eksekusi saat Dokumen Siap
+    window.addEventListener('DOMContentLoaded', () => {
+      loadHistoricalReports();
+      initMqttClient();
+    });
+  </script>
+</body>
+</html>

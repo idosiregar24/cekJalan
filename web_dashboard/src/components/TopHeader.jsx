@@ -1,0 +1,207 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Volume2,
+  VolumeX,
+  Settings,
+  Clock,
+  Radio,
+  Layers,
+  LayoutGrid,
+  Globe,
+  AlertTriangle,
+  Truck,
+  Activity,
+  FileText,
+} from 'lucide-react';
+
+const VIEW_TITLES = {
+  dashboard: {
+    title: 'Ringkasan Utama',
+    subtitle: 'Pemantauan Geospasial & Analitik Real-time',
+    icon: LayoutGrid,
+  },
+  map: {
+    title: 'Peta Interaktif GIS',
+    subtitle: 'Deteksi Sebaran & Radius Kerusakan Jalan',
+    icon: Globe,
+  },
+  table: {
+    title: 'Daftar Laporan Warga',
+    subtitle: 'Database Validasi & Tindak Lanjut Lapangan',
+    icon: AlertTriangle,
+  },
+  fleet: {
+    title: 'Armada Patroli GPS',
+    subtitle: 'Pelacakan Posisi Unit Kendaraan Patroli (bs708)',
+    icon: Truck,
+  },
+  analytics: {
+    title: 'Analisis & Statistik',
+    subtitle: 'Agregasi Tingkat Keparahan & Metrik Kinerja',
+    icon: Activity,
+  },
+  mqtt: {
+    title: 'Live Log MQTT',
+    subtitle: 'Inspeksi Data WebSocket Real-time (160.187.144.142)',
+    icon: Radio,
+  },
+  settings: {
+    title: 'Pengaturan Sistem',
+    subtitle: 'Konfigurasi Broker MQTT, Backend & Notifikasi',
+    icon: Settings,
+  },
+};
+
+export default function TopHeader({
+  activeNav = 'dashboard',
+  mqttConnected,
+  brokerHost,
+  soundAlerts,
+  onToggleSound,
+  onOpenSettings,
+  stats = {},
+}) {
+  const [timeStr, setTimeStr] = useState('');
+
+  useEffect(() => {
+    const updateTime = () => {
+      const now = new Date();
+      setTimeStr(
+        now.toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }) + ' WIB'
+      );
+    };
+    updateTime();
+    const interval = setInterval(updateTime, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const currentView = VIEW_TITLES[activeNav] || VIEW_TITLES.dashboard;
+  const ViewIcon = currentView.icon;
+
+  return (
+    <header className="app-top-header">
+      {/* Left: Active Page Breadcrumb & Title (NO duplicate CekJalan logo!) */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div
+          style={{
+            width: '32px',
+            height: '32px',
+            borderRadius: '8px',
+            background: '#F3F4F6',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#111827',
+          }}
+        >
+          <ViewIcon size={16} strokeWidth={2.2} />
+        </div>
+        <div>
+          <div style={{ fontSize: '15px', fontWeight: '800', color: '#111827', letterSpacing: '-0.3px' }}>
+            {currentView.title}
+          </div>
+          <div style={{ fontSize: '11px', color: '#6B7280', marginTop: '1px' }}>
+            {currentView.subtitle}
+          </div>
+        </div>
+      </div>
+
+      {/* Center: Live Quick Metrics Pill */}
+      <div className="header-quick-stats">
+        <div className="stat-pill">
+          <span style={{ color: '#6B7280' }}>Total Titik:</span>
+          <strong style={{ color: '#111827' }}>{stats.total || 0}</strong>
+        </div>
+        <div className="stat-divider" />
+        <div className="stat-pill">
+          <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#D97706' }} />
+          <span style={{ color: '#6B7280' }}>Menunggu:</span>
+          <strong style={{ color: '#B45309' }}>{stats.menunggu || 0}</strong>
+        </div>
+        <div className="stat-divider" />
+        <div className="stat-pill">
+          <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#2563EB' }} />
+          <span style={{ color: '#6B7280' }}>Diproses:</span>
+          <strong style={{ color: '#1D4ED8' }}>{stats.diproses || 0}</strong>
+        </div>
+        <div className="stat-divider" />
+        <div className="stat-pill">
+          <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#15803D' }} />
+          <span style={{ color: '#6B7280' }}>Selesai:</span>
+          <strong style={{ color: '#15803D' }}>{stats.selesai || 0}</strong>
+        </div>
+      </div>
+
+      {/* Right: Real-time Indicators & Controls */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        {/* Real-time Clock */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '5px 12px',
+            background: '#F8F9FA',
+            borderRadius: '9999px',
+            border: '1px solid #E5E7EB',
+            fontSize: '11.5px',
+            fontWeight: '600',
+            color: '#4B5563',
+          }}
+        >
+          <Clock size={13} color="#6B7280" />
+          <span>{timeStr || '11:25:00 WIB'}</span>
+        </div>
+
+        {/* MQTT Status Badge */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '5px 12px',
+            borderRadius: '9999px',
+            background: mqttConnected ? '#DCFCE7' : '#FFE4E6',
+            color: mqttConnected ? '#15803D' : '#BE123C',
+            fontSize: '11.5px',
+            fontWeight: '700',
+            border: `1px solid ${mqttConnected ? '#BBF7D0' : '#FECDD3'}`,
+          }}
+          title={`MQTT Broker: ${brokerHost}:9001/mqtt`}
+        >
+          <span
+            style={{
+              width: '7px',
+              height: '7px',
+              borderRadius: '50%',
+              backgroundColor: mqttConnected ? '#16A34A' : '#E11D48',
+            }}
+          />
+          <span>{mqttConnected ? `Broker Online (${brokerHost})` : 'Broker Offline'}</span>
+        </div>
+
+        {/* Audio Alert Toggle */}
+        <button
+          onClick={onToggleSound}
+          className="header-icon-btn"
+          title={soundAlerts ? 'Sirine Audio Aktif' : 'Sirine Audio Mute'}
+        >
+          {soundAlerts ? <Volume2 size={15} color="#597D20" /> : <VolumeX size={15} color="#9CA3AF" />}
+        </button>
+
+        {/* Settings Button */}
+        <button
+          onClick={onOpenSettings}
+          className="header-icon-btn"
+          title="Buka Pengaturan Sistem"
+        >
+          <Settings size={15} color="#4B5563" />
+        </button>
+      </div>
+    </header>
+  );
+}
