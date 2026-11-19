@@ -343,11 +343,11 @@ export default function DashboardOverview({
     active.severity === 'berat' ? 4 : active.severity === 'sedang' ? 3 : 2;
 
   return (
-    <div style={{ padding: '20px 24px', height: '100%', overflowY: 'auto', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div className="dashboard-content-pad" style={{ padding: '20px 24px', height: '100%', overflowY: 'auto', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: '16px' }}>
       {/* ============================================================== */}
       {/* 1. BARIS ATAS: 4 KARTU KPI METRIK RINGKAS (AT-A-GLANCE)        */}
       {/* ============================================================== */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '14px', flexShrink: 0 }}>
+      <div className="dashboard-kpi-grid">
         {/* KPI 1: Total Titik */}
         <div className="bento-card" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: '14px' }}>
           <div
@@ -460,7 +460,7 @@ export default function DashboardOverview({
       {/* ============================================================== */}
       {/* 2. SPLIT UTAMA: PETA DOMINAN (65%) + DETAIL & ANTREAN (35%)    */}
       {/* ============================================================== */}
-      <div style={{ display: 'grid', gridTemplateColumns: '65fr 35fr', gap: '16px', flex: 1, minHeight: '520px' }}>
+      <div className="dashboard-main-split">
         {/* KOLOM KIRI: PETA DOMINAN LUAS (65%) */}
         <div className="bento-card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
           {/* Header Kontrol Peta */}
@@ -567,7 +567,7 @@ export default function DashboardOverview({
           </div>
 
           {/* Map Canvas */}
-          <div style={{ flex: 1, position: 'relative', width: '100%', minHeight: '400px' }}>
+          <div className="dashboard-map-container">
             <div ref={mapContainerRef} style={{ width: '100%', height: '100%' }} />
 
             {/* Floating Action Controls on Top Right */}

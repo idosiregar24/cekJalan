@@ -18,7 +18,7 @@ export default function MqttInspectorView({ logs = [], onClearLogs, mqttConnecte
   };
 
   return (
-    <div style={{ padding: '24px 28px', height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+    <div className="dashboard-content-pad" style={{ padding: '24px 28px', height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
       {/* Top Bar Controls */}
       <div
         className="bento-card"

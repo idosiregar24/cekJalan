@@ -41,7 +41,7 @@ export default function ReportsTableView({
   });
 
   return (
-    <div style={{ padding: '24px 28px', height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+    <div className="dashboard-content-pad" style={{ padding: '24px 28px', height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
       {/* Top Controls: Search, Filters & Export */}
       <div
         className="bento-card"

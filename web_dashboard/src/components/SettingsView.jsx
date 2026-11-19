@@ -66,7 +66,7 @@ export default function SettingsView({ config, onSave, onReset }) {
   };
 
   return (
-    <div style={{ padding: '28px 36px', height: '100%', overflowY: 'auto', boxSizing: 'border-box' }}>
+    <div className="dashboard-content-pad" style={{ padding: '28px 36px', height: '100%', overflowY: 'auto', boxSizing: 'border-box' }}>
       {/* Page Title */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '24px' }}>
         <div>
@@ -146,7 +146,7 @@ export default function SettingsView({ config, onSave, onReset }) {
       )}
 
       {/* Settings Bento Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(440px, 1fr))', gap: '20px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: '20px' }}>
         {/* CARD 1: BACKEND API */}
         <div className="bento-card">
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>

@@ -92,6 +92,7 @@ export default function App() {
   const [config, setConfig] = useState(ConfigService.load);
   const [reports, setReports] = useState(INITIAL_DEMO_REPORTS);
   const [selectedReport, setSelectedReport] = useState(INITIAL_DEMO_REPORTS[0]);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [gpsDevices, setGpsDevices] = useState({
     'BS708-PATROL-1': {
       device_id: 'BS708-PATROL-1',
@@ -306,9 +307,14 @@ export default function App() {
       {/* 1. Full-Height Left Sidebar (100vh) - ONLY ONE CEKJALAN LOGO */}
       <Sidebar
         activeNav={activeNav}
-        onSelectNav={(navId) => setActiveNav(navId)}
+        onSelectNav={(navId) => {
+          setActiveNav(navId);
+          setIsMobileSidebarOpen(false);
+        }}
         unreadCount={logs.length}
         pendingReportsCount={stats.menunggu}
+        isOpenMobile={isMobileSidebarOpen}
+        onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
 
       {/* 2. Main Workspace (Header on top of content, NEVER above the sidebar) */}
@@ -324,8 +330,12 @@ export default function App() {
             ConfigService.save(updated);
             setConfig(updated);
           }}
-          onOpenSettings={() => setActiveNav('settings')}
+          onOpenSettings={() => {
+            setActiveNav('settings');
+            setIsMobileSidebarOpen(false);
+          }}
           stats={stats}
+          onToggleMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
         />
 
         {/* Dynamic Main Workspace Content */}

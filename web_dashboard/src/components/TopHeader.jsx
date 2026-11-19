@@ -12,6 +12,7 @@ import {
   Truck,
   Activity,
   FileText,
+  Menu,
 } from 'lucide-react';
 
 const VIEW_TITLES = {
@@ -60,6 +61,7 @@ export default function TopHeader({
   onToggleSound,
   onOpenSettings,
   stats = {},
+  onToggleMobileSidebar,
 }) {
   const [timeStr, setTimeStr] = useState('');
 
@@ -84,8 +86,16 @@ export default function TopHeader({
 
   return (
     <header className="app-top-header">
-      {/* Left: Active Page Breadcrumb & Title (NO duplicate CekJalan logo!) */}
+      {/* Left: Mobile Menu & Active Page Breadcrumb */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <button
+          className="mobile-menu-btn"
+          onClick={onToggleMobileSidebar}
+          aria-label="Menu Navigasi"
+          title="Buka Navigasi"
+        >
+          <Menu size={18} />
+        </button>
         <div
           style={{
             width: '32px',
@@ -96,21 +106,22 @@ export default function TopHeader({
             alignItems: 'center',
             justifyContent: 'center',
             color: '#111827',
+            flexShrink: 0,
           }}
         >
           <ViewIcon size={16} strokeWidth={2.2} />
         </div>
         <div>
-          <div style={{ fontSize: '15px', fontWeight: '800', color: '#111827', letterSpacing: '-0.3px' }}>
+          <div style={{ fontSize: '15px', fontWeight: '800', color: '#111827', letterSpacing: '-0.3px', whiteSpace: 'nowrap' }}>
             {currentView.title}
           </div>
-          <div style={{ fontSize: '11px', color: '#6B7280', marginTop: '1px' }}>
+          <div style={{ fontSize: '11px', color: '#6B7280', marginTop: '1px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '240px' }}>
             {currentView.subtitle}
           </div>
         </div>
       </div>
 
-      {/* Center: Live Quick Metrics Pill */}
+      {/* Center: Live Quick Metrics Pill (Hidden on mobile) */}
       <div className="header-quick-stats">
         <div className="stat-pill">
           <span style={{ color: '#6B7280' }}>Total Titik:</span>
@@ -137,9 +148,10 @@ export default function TopHeader({
       </div>
 
       {/* Right: Real-time Indicators & Controls */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         {/* Real-time Clock */}
         <div
+          className="header-clock-pill"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -159,11 +171,12 @@ export default function TopHeader({
 
         {/* MQTT Status Badge */}
         <div
+          className="header-mqtt-badge"
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: '6px',
-            padding: '5px 12px',
+            padding: '5px 10px',
             borderRadius: '9999px',
             background: mqttConnected ? '#DCFCE7' : '#FFE4E6',
             color: mqttConnected ? '#15803D' : '#BE123C',
@@ -179,9 +192,15 @@ export default function TopHeader({
               height: '7px',
               borderRadius: '50%',
               backgroundColor: mqttConnected ? '#16A34A' : '#E11D48',
+              flexShrink: 0,
             }}
           />
-          <span>{mqttConnected ? `Broker Online (${brokerHost})` : 'Broker Offline'}</span>
+          <span className="header-mqtt-text">
+            {mqttConnected ? `Broker Online (${brokerHost})` : 'Broker Offline'}
+          </span>
+          <span className="header-mqtt-text-mobile" style={{ display: 'none' }}>
+            {mqttConnected ? 'Online' : 'Offline'}
+          </span>
         </div>
 
         {/* Audio Alert Toggle */}

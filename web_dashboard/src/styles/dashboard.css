@@ -419,3 +419,156 @@ body, html {
 .custom-road-marker:hover {
   transform: scale(1.15);
 }
+
+
+/* ==============================================================
+   RESPONSIVE DESIGN RULES (Mobile & Tablet Support)
+   ============================================================== */
+
+/* Hamburger Button on Header (Hidden on Desktop, Visible on Mobile) */
+.mobile-menu-btn {
+  display: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #F8F9FA;
+  border: 1px solid var(--border-light);
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--text-main);
+  flex-shrink: 0;
+}
+
+.mobile-close-btn {
+  display: none;
+  background: none;
+  border: none;
+  color: #6B7280;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 6px;
+}
+
+/* Sidebar Backdrop on Mobile */
+.sidebar-mobile-backdrop {
+  display: none;
+}
+
+/* Responsive KPI Grid */
+.dashboard-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+/* Responsive Main Split */
+.dashboard-main-split {
+  display: grid;
+  grid-template-columns: 65fr 35fr;
+  gap: 16px;
+  flex: 1;
+  min-height: 520px;
+}
+
+.dashboard-map-container {
+  flex: 1;
+  position: relative;
+  width: 100%;
+  min-height: 420px;
+}
+
+/* Tablet & Mobile Breakpoint (<= 1024px) */
+@media (max-width: 1024px) {
+  .dashboard-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .dashboard-main-split {
+    grid-template-columns: 1fr;
+    min-height: auto;
+  }
+
+  .dashboard-map-container {
+    height: 380px;
+    min-height: 340px;
+  }
+}
+
+/* Mobile Devices Breakpoint (<= 768px) */
+@media (max-width: 768px) {
+  /* Top Header on Mobile */
+  .app-top-header {
+    padding: 8px 12px;
+    height: auto;
+    min-height: 52px;
+    gap: 8px;
+  }
+
+  .mobile-menu-btn {
+    display: flex;
+  }
+
+  .header-quick-stats {
+    display: none; /* Hide wide quick stats pill on mobile to prevent overflow */
+  }
+
+  /* Left Sidebar Slides In as Off-Canvas Drawer */
+  .kemetra-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 10000;
+    height: 100vh;
+    width: 270px;
+    max-width: 80vw;
+    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.2);
+    transform: translateX(-100%);
+    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .kemetra-sidebar.mobile-open {
+    transform: translateX(0);
+  }
+
+  .mobile-close-btn {
+    display: block;
+  }
+
+  .sidebar-mobile-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(2px);
+    z-index: 9999;
+  }
+
+  /* KPI Grid single column on small phones */
+  .dashboard-kpi-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .dashboard-content-pad {
+    padding: 12px !important;
+  }
+
+  .dashboard-map-container {
+    height: 320px;
+    min-height: 280px;
+  }
+
+  .header-clock-pill {
+    display: none !important;
+  }
+
+  .header-mqtt-text {
+    display: none !important;
+  }
+
+  .header-mqtt-text-mobile {
+    display: inline !important;
+  }
+}

@@ -86,13 +86,13 @@ export default function AnalyticsView({ reports = [] }) {
   };
 
   return (
-    <div style={{ padding: '24px 28px', height: '100%', overflowY: 'auto', boxSizing: 'border-box' }}>
+    <div className="dashboard-content-pad" style={{ padding: '24px 28px', height: '100%', overflowY: 'auto', boxSizing: 'border-box' }}>
       {/* Metric Cards Row */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: '16px',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gap: '14px',
           marginBottom: '20px',
         }}
       >
@@ -134,7 +134,7 @@ export default function AnalyticsView({ reports = [] }) {
       </div>
 
       {/* Charts Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: '20px', marginBottom: '20px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: '20px', marginBottom: '20px' }}>
         {/* Doughnut Chart */}
         <div className="bento-card" style={{ padding: '22px', minHeight: '340px' }}>
           <h3 style={{ fontSize: '15px', fontWeight: '800', color: '#111827', marginBottom: '16px' }}>
