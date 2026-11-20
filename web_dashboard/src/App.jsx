@@ -227,21 +227,26 @@ export default function App() {
             setSelectedReport(normalized);
             return updated;
           });
-        } else if (topic === config.topicGps || parsed.gps_quality !== undefined) {
+        } else if (topic === config.topicGps || parsed.gps_quality !== undefined || parsed.gps_qual !== undefined) {
           const devId = parsed.device_id || 'GPS-BS708';
-          setGpsDevices((prev) => ({
-            ...prev,
-            [devId]: {
-              device_id: devId,
-              latitude: parseFloat(parsed.latitude),
-              longitude: parseFloat(parsed.longitude),
-              altitude: parsed.altitude || 0,
-              satellites: parsed.satellites || 0,
-              gps_quality: parsed.gps_quality || 1,
-              speed: parsed.speed || 0,
-              timestamp: parsed.timestamp || new Date().toISOString(),
-            },
-          }));
+          const lat = parseFloat(parsed.latitude);
+          const lon = parseFloat(parsed.longitude);
+          if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+            setGpsDevices((prev) => ({
+              ...prev,
+              [devId]: {
+                device_id: devId,
+                latitude: lat,
+                longitude: lon,
+                altitude: parsed.altitude ?? 0,
+                altitude_unit: parsed.altitude_unit || 'm',
+                satellites: parsed.satellites ?? parsed.num_sats ?? 0,
+                gps_quality: parsed.gps_quality ?? parsed.gps_qual ?? 1,
+                speed: parsed.speed || 0,
+                timestamp: parsed.timestamp || new Date().toISOString(),
+              },
+            }));
+          }
         }
       } catch (err) {
         console.error('[MQTT] Gagal parse paket:', err);

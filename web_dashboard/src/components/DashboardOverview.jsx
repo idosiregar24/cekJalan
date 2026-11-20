@@ -313,6 +313,30 @@ export default function DashboardOverview({
 
       const marker = L.marker([dev.latitude, dev.longitude], { icon: gpsIcon });
       marker.bindTooltip(`Patroli: ${dev.device_id} (${dev.speed || 0} km/h)`, { direction: 'top' });
+
+      const gpsQualityLabel = dev.gps_quality === 2 ? 'DGPS Fix' : dev.gps_quality === 1 ? 'GPS Fix (3D)' : 'Sinyal Rendah';
+      const gpsPopupHtml = `
+        <div style="font-family: system-ui, -apple-system, sans-serif; font-size: 12px; color: #1E293B; line-height: 1.5; min-width: 190px;">
+          <div style="font-weight: 700; color: #2563EB; font-size: 13px; margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
+            <span>🛰️</span> Unit Patroli (${dev.device_id})
+          </div>
+          <div style="display: grid; grid-template-columns: 75px 1fr; gap: 3px; font-size: 11px;">
+            <span style="color: #64748B;">Koordinat:</span>
+            <span style="font-weight: 600; font-family: monospace;">${dev.latitude.toFixed(6)}, ${dev.longitude.toFixed(6)}</span>
+            <span style="color: #64748B;">Ketinggian:</span>
+            <span>${dev.altitude} ${dev.altitude_unit || 'm'}</span>
+            <span style="color: #64748B;">Satelit:</span>
+            <span>${dev.satellites} Satelit</span>
+            <span style="color: #64748B;">Kualitas:</span>
+            <span style="color: #059669; font-weight: 600;">${gpsQualityLabel}</span>
+            <span style="color: #64748B;">Kecepatan:</span>
+            <span>${dev.speed || 0} km/h</span>
+            <span style="color: #64748B;">Waktu:</span>
+            <span>${new Date(dev.timestamp).toLocaleTimeString('id-ID')}</span>
+          </div>
+        </div>
+      `;
+      marker.bindPopup(gpsPopupHtml);
       marker.addTo(markersLayerRef.current);
     });
   }, [reports, active, gpsDevices, filterSeverity, searchQuery, onSelectReport]);
