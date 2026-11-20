@@ -625,6 +625,54 @@ app.patch('/api/reports/:id/status', async (req, res) => {
   }
 });
 
+/**
+ * 6. GET /api/app-update - Endpoint Pemeriksaan Pembaruan Aplikasi Mobile (OTA)
+ */
+app.get('/api/app-update', (req, res) => {
+  const clientVersion = req.query.version || '1.0.0';
+  const clientCode = parseInt(req.query.version_code || '1', 10);
+
+  const LATEST_VERSION = '1.0.1';
+  const LATEST_VERSION_CODE = 2;
+  const hasUpdate = LATEST_VERSION_CODE > clientCode;
+
+  return res.json({
+    success: true,
+    has_update: hasUpdate,
+    latest_version: LATEST_VERSION,
+    version_code: LATEST_VERSION_CODE,
+    current_version: clientVersion,
+    is_mandatory: false,
+    release_notes: '• Perbaikan stabilitas beranda (anti-layar putih)\n• Penambahan fitur pembaruan langsung (In-App Auto Update)\n• Desain modern segmented filter GIS baru\n• Peningkatan keandalan koneksi MQTT & PostGIS',
+    download_url: 'https://github.com/idosiregar24/cekJalan/raw/main/release/cekjalan-release.apk',
+    direct_apk_url: `${SERVER_BASE_URL}/api/app-update/download`,
+    file_size_bytes: 54498972,
+    published_at: new Date().toISOString(),
+  });
+});
+
+/**
+ * 7. GET /api/app-update/download - Unduh Berkas APK Rilis Langsung
+ */
+app.get('/api/app-update/download', (req, res) => {
+  const candidatePaths = [
+    path.join(__dirname, 'release/cekjalan-release.apk'),
+    path.join(__dirname, '../release/cekjalan-release.apk'),
+    '/app/release/cekjalan-release.apk',
+  ];
+
+  for (const apkPath of candidatePaths) {
+    if (fs.existsSync(apkPath)) {
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', 'attachment; filename="cekjalan-release.apk"');
+      return res.sendFile(apkPath);
+    }
+  }
+
+  // Fallback: Arahkan langsung ke repositori GitHub raw release
+  return res.redirect('https://github.com/idosiregar24/cekJalan/raw/main/release/cekjalan-release.apk');
+});
+
 // --------------------------------------------------------------------
 // Jalankan Server
 // --------------------------------------------------------------------

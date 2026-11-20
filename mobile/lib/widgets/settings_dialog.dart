@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../config/app_config.dart';
+import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 
 /// Modal Pengaturan Server & Broker (Mode Pengujian Tersembunyi)
@@ -265,6 +266,18 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     ),
                   ),
                   const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      UpdateService.checkAndShowUpdate(context, silent: false);
+                    },
+                    icon: const Icon(Icons.system_update_rounded, size: 14),
+                    label: const Text('Cek Update', style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.accentGreen,
+                      side: const BorderSide(color: AppTheme.accentGreen),
+                    ),
+                  ),
                   TextButton(
                     onPressed: _handleReset,
                     style: TextButton.styleFrom(

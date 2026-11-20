@@ -9,6 +9,10 @@ class AppConfig extends ChangeNotifier {
   factory AppConfig() => _instance;
   AppConfig._internal();
 
+  // Versi Aplikasi Terpasang
+  static const String appVersion = '1.0.1';
+  static const int appVersionCode = 2;
+
   // Nilai Default Sistem (Domain Produksi Cloudflare)
   static const String defaultApiBaseUrl = 'https://cekjalan.idosiregar.my.id';
   static const String defaultMqttBroker = '160.187.144.142';

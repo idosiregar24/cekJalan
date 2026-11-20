@@ -35,6 +35,7 @@ services:
       - MAX_REPORTS_PER_HOUR=5
     volumes:
       - ./backend/uploads:/app/uploads
+      - ./release:/app/release:ro
     depends_on:
       - db
     networks:

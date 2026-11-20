@@ -7,6 +7,7 @@ import '../models/report_model.dart';
 import '../services/api_service.dart';
 import '../services/device_service.dart';
 import '../services/offline_queue_service.dart';
+import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/pastel_card.dart';
 import '../widgets/settings_dialog.dart';
@@ -42,6 +43,15 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _initDeviceAndLocation();
     _queueService.addListener(_onQueueChanged);
+
+    // Auto-check pembaruan aplikasi langsung setelah beranda dimuat
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(milliseconds: 1500), () {
+        if (mounted) {
+          UpdateService.checkAndShowUpdate(context, silent: true);
+        }
+      });
+    });
   }
 
   @override
@@ -233,6 +243,28 @@ class _HomeScreenState extends State<HomeScreen> {
               _buildGuideItem('3. Dukungan Offline-First', 'Tidak ada sinyal saat di jalan? Tenang, laporan tetap tersimpan aman di HP dan akan otomatis terkirim saat tersambung internet.'),
               _buildGuideItem('4. Integrasi Real-time MQTT', 'Laporan yang masuk langsung muncul di layar pantau petugas via protokol MQTT broker tanpa perlu refresh.'),
               const SizedBox(height: 16),
+              const Divider(color: Color(0xFFE5E7EB)),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Versi Terpasang: v1.0.1',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+                  ),
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      UpdateService.checkAndShowUpdate(context, silent: false);
+                    },
+                    icon: const Icon(Icons.refresh_rounded, size: 16, color: AppTheme.accentGreen),
+                    label: const Text(
+                      'Cek Pembaruan',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: AppTheme.accentGreen),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -381,32 +413,35 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
 
-        // Ikon Notifikasi
-        Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFF1F2F4)),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.03),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: const Stack(
-            alignment: Alignment.center,
-            children: [
-              Icon(Icons.notifications_none_rounded, color: AppTheme.textPrimary, size: 22),
-              Positioned(
-                top: 10,
-                right: 10,
-                child: CircleAvatar(radius: 4, backgroundColor: AppTheme.accentPink),
-              ),
-            ],
+        // Tombol Cek Pembaruan / Status Sistem (Langsung Cek)
+        GestureDetector(
+          onTap: () => UpdateService.checkAndShowUpdate(context, silent: false),
+          child: Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFF1F2F4)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.03),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: const Stack(
+              alignment: Alignment.center,
+              children: [
+                Icon(Icons.system_update_alt_rounded, color: AppTheme.textPrimary, size: 21),
+                Positioned(
+                  top: 9,
+                  right: 9,
+                  child: CircleAvatar(radius: 4, backgroundColor: AppTheme.accentGreen),
+                ),
+              ],
+            ),
           ),
         ),
       ],
