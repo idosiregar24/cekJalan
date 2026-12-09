@@ -35,8 +35,8 @@ class AppUpdateInfo {
   factory AppUpdateInfo.fromJson(Map<String, dynamic> json) {
     return AppUpdateInfo(
       hasUpdate: json['has_update'] == true,
-      latestVersion: json['latest_version']?.toString() ?? '1.0.1',
-      versionCode: (json['version_code'] as num?)?.toInt() ?? 2,
+      latestVersion: json['latest_version']?.toString() ?? AppConfig.appVersion,
+      versionCode: (json['version_code'] as num?)?.toInt() ?? AppConfig.appVersionCode,
       currentVersion: json['current_version']?.toString() ?? AppConfig.appVersion,
       releaseNotes: json['release_notes']?.toString() ?? 'Pembaruan stabilitas dan fitur baru.',
       downloadUrl: json['download_url']?.toString() ?? '',

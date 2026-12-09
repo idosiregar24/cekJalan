@@ -77,7 +77,13 @@ class ApiService {
       final streamedResponse = await request.send().timeout(const Duration(seconds: 15));
       final response = await http.Response.fromStream(streamedResponse);
 
-      final Map<String, dynamic> json = jsonDecode(response.body);
+      Map<String, dynamic> json = {};
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          json = decoded;
+        }
+      } catch (_) {}
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         return {
@@ -92,9 +98,16 @@ class ApiService {
           'is_rate_limited': true,
           'message': json['message'] ?? 'Batas maksimal 5 laporan per jam tercapai.',
         };
+      } else if (response.statusCode >= 400 && response.statusCode < 500) {
+        return {
+          'success': false,
+          'is_client_error': true,
+          'message': json['message'] ?? 'Permintaan ditolak (kode ${response.statusCode})',
+        };
       } else {
         return {
           'success': false,
+          'is_network_error': true,
           'message': json['message'] ?? 'Server merespons kode ${response.statusCode}',
         };
       }

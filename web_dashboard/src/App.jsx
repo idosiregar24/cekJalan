@@ -7,6 +7,7 @@ import MapView from './components/MapView';
 import AnalyticsView from './components/AnalyticsView';
 import ReportsTableView from './components/ReportsTableView';
 import MqttInspectorView from './components/MqttInspectorView';
+import LiveCameraView from './components/LiveCameraView';
 import SettingsView from './components/SettingsView';
 import ImageModal from './components/ImageModal';
 import { ConfigService } from './services/configService';
@@ -111,6 +112,7 @@ export default function App() {
   const [selectedImage, setSelectedImage] = useState(null);
 
   const mqttClientRef = useRef(null);
+  const demoIdsRef = useRef(new Set(INITIAL_DEMO_REPORTS.map((r) => r.id)));
 
   // 1. Muat Data Historis dari REST API Backend
   const loadHistoricalReports = useCallback(async (baseUrl) => {
@@ -119,34 +121,42 @@ export default function App() {
     const targetUrl = baseUrl || fallbackOrigin;
     const url = targetUrl.replace(/\/+$/, '');
     try {
-      console.log(`[REST] Memuat data historis dari ${url}/api/reports...`);
       const res = await fetch(`${url}/api/reports`, { signal: AbortSignal.timeout(4000) });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-          console.log(`[REST] Berhasil memuat ${json.data.length} laporan historis.`);
+          const normalizedBackend = json.data.map((item) => ({
+            ...item,
+            report_count: item.report_count || 1,
+            status: item.status || 'menunggu',
+            timestamp: item.timestamp || item.created_at,
+          }));
+
           setReports((prev) => {
-            const map = new Map(prev.map((r) => [r.id, r]));
-            json.data.forEach((item) => {
-              map.set(item.id, {
-                ...item,
-                report_count: item.report_count || 1,
-                status: item.status || 'menunggu',
-                timestamp: item.timestamp || item.created_at,
-              });
+            const map = new Map();
+            // Prioritaskan laporan asli dari backend di urutan teratas
+            normalizedBackend.forEach((item) => map.set(item.id, item));
+            prev.forEach((item) => {
+              if (!map.has(item.id)) {
+                map.set(item.id, item);
+              }
             });
-            const merged = Array.from(map.values());
-            if (merged.length > 0 && !selectedReport) {
-              setSelectedReport(merged[0]);
+            return Array.from(map.values());
+          });
+
+          setSelectedReport((prev) => {
+            if (!prev || demoIdsRef.current.has(prev.id)) {
+              return normalizedBackend[0];
             }
-            return merged;
+            const refreshed = normalizedBackend.find((r) => r.id === prev.id);
+            return refreshed || prev;
           });
         }
       }
     } catch (e) {
       console.warn(`[REST] Menggunakan cache data lokal (${url}):`, e.message);
     }
-  }, [config.apiBaseUrl, selectedReport]);
+  }, [config.apiBaseUrl]);
 
   // 2. Hubungkan ke Broker MQTT over WebSocket
   useEffect(() => {
@@ -243,6 +253,7 @@ export default function App() {
                 satellites: parsed.satellites ?? parsed.num_sats ?? 0,
                 gps_quality: parsed.gps_quality ?? parsed.gps_qual ?? 1,
                 speed: parsed.speed || 0,
+                stream_url: parsed.stream_url || prev[devId]?.stream_url || '',
                 timestamp: parsed.timestamp || new Date().toISOString(),
               },
             }));
@@ -264,12 +275,18 @@ export default function App() {
 
     mqttClientRef.current = client;
 
+    const refreshMs = Math.max(5, Number(config.autoRefreshInterval) || 15) * 1000;
+    const pollTimer = setInterval(() => {
+      loadHistoricalReports();
+    }, refreshMs);
+
     return () => {
+      clearInterval(pollTimer);
       if (client) {
         client.end(true);
       }
     };
-  }, [config.mqttBrokerUrl, config.topicRoadDamage, config.topicGps, config.soundAlerts, loadHistoricalReports]);
+  }, [config.mqttBrokerUrl, config.topicRoadDamage, config.topicGps, config.soundAlerts, config.autoRefreshInterval, loadHistoricalReports]);
 
   // 3. Update Status Laporan (Tugaskan / Selesai)
   const handleUpdateStatus = async (reportId, newStatus) => {
@@ -406,6 +423,18 @@ export default function App() {
               mapTile={config.mapTile}
               isHeatmapActive={false}
               onUpdateStatus={handleUpdateStatus}
+              onViewImage={setSelectedImage}
+            />
+          )}
+
+          {/* F2. Halaman Live Kamera Raspberry Pi */}
+          {activeNav === 'camera' && (
+            <LiveCameraView
+              apiBaseUrl={config.apiBaseUrl}
+              cameraStreamUrl={
+                Object.values(gpsDevices).find((d) => d.stream_url)?.stream_url ||
+                config.cameraStreamUrl
+              }
               onViewImage={setSelectedImage}
             />
           )}

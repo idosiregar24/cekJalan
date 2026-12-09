@@ -60,13 +60,22 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentTabIndex = 0;
+  final ValueNotifier<int> _refreshTrigger = ValueNotifier<int>(0);
+
+  @override
+  void dispose() {
+    _refreshTrigger.dispose();
+    super.dispose();
+  }
 
   void _onCameraPressed() async {
-    await Navigator.of(context).push(
+    final result = await Navigator.of(context).push(
       MaterialPageRoute(builder: (context) => const CreateReportScreen()),
     );
-    // Refresh jika diperlukan setelah selesai lapor
-    if (mounted) setState(() {});
+    if (result == true && mounted) {
+      _refreshTrigger.value++;
+      setState(() {});
+    }
   }
 
   @override
@@ -78,8 +87,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         children: [
           HomeScreen(
             onNavigateToMap: () => setState(() => _currentTabIndex = 1),
+            refreshTrigger: _refreshTrigger,
           ),
-          const MapScreen(),
+          MapScreen(refreshTrigger: _refreshTrigger),
         ],
       ),
       bottomNavigationBar: FloatingPillNavBar(

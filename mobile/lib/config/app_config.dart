@@ -10,8 +10,8 @@ class AppConfig extends ChangeNotifier {
   AppConfig._internal();
 
   // Versi Aplikasi Terpasang
-  static const String appVersion = '1.0.1';
-  static const int appVersionCode = 2;
+  static const String appVersion = '1.0.2';
+  static const int appVersionCode = 3;
 
   // Nilai Default Sistem (Domain Produksi Cloudflare)
   static const String defaultApiBaseUrl = 'https://cekjalan.idosiregar.my.id';
@@ -34,6 +34,34 @@ class AppConfig extends ChangeNotifier {
   String get mqttBroker => _mqttBroker;
   int get mqttPort => _mqttPort;
   String get mqttTopic => _mqttTopic;
+
+  /// Ubah path relatif (/uploads/...) atau host localhost/127.0.0.1 dari backend
+  /// agar selalu memakai Base URL aktif di perangkat mobile.
+  String resolvePhotoUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return '';
+
+    final baseUri = Uri.tryParse(_apiBaseUrl);
+    if (trimmed.startsWith('/')) {
+      return '$_apiBaseUrl$trimmed';
+    }
+
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed == null) return trimmed;
+
+    final isLocalHost = parsed.host == 'localhost' ||
+        parsed.host == '127.0.0.1' ||
+        parsed.host == '0.0.0.0';
+    if (isLocalHost && baseUri != null && baseUri.hasScheme && baseUri.host.isNotEmpty) {
+      return baseUri
+          .replace(
+            path: parsed.path,
+            query: parsed.hasQuery ? parsed.query : null,
+          )
+          .toString();
+    }
+    return trimmed;
+  }
 
   /// Muat konfigurasi dari penyimpanan lokal
   Future<void> load() async {

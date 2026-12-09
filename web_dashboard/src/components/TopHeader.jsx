@@ -5,6 +5,7 @@ import {
   Settings,
   Clock,
   Radio,
+  Video,
   Layers,
   LayoutGrid,
   Globe,
@@ -35,6 +36,11 @@ const VIEW_TITLES = {
     title: 'Armada Patroli GPS',
     subtitle: 'Pelacakan Posisi Unit Kendaraan Patroli (bs708)',
     icon: Truck,
+  },
+  camera: {
+    title: 'Live Kamera Pi',
+    subtitle: 'Siaran Langsung Webcam Raspberry Pi & Deteksi YOLO',
+    icon: Video,
   },
   analytics: {
     title: 'Analisis & Statistik',

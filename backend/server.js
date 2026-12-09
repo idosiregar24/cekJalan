@@ -11,6 +11,8 @@ const cors = require('cors');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const http = require('http');
+const https = require('https');
 const mqtt = require('mqtt');
 const { Pool } = require('pg');
 const { v4: uuidv4, v7: uuidv7 } = require('uuid');
@@ -23,6 +25,8 @@ const MQTT_BROKER_URL = process.env.MQTT_BROKER_URL || 'mqtt://160.187.144.142:1
 const MQTT_TOPIC = process.env.MQTT_TOPIC || 'jalan/rusak/laporan';
 const DEDUP_RADIUS = parseFloat(process.env.SPATIAL_DEDUP_RADIUS_METERS || '10.0');
 const MAX_REPORTS_PER_HOUR = parseInt(process.env.MAX_REPORTS_PER_HOUR || '5', 10);
+const MQTT_GPS_TOPIC = process.env.MQTT_GPS_TOPIC || 'gps/bs708/data';
+let latestPiStreamUrl = process.env.PI_STREAM_URL || 'http://192.168.137.105:8081/stream.mjpg';
 
 // Pastikan folder uploads tersedia
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
@@ -34,8 +38,8 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 // Middleware
 // --------------------------------------------------------------------
 app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 app.use('/uploads', express.static(UPLOADS_DIR));
 
 // Logging sederhana untuk setiap request
@@ -59,6 +63,24 @@ const mqttClient = mqtt.connect(MQTT_BROKER_URL, {
 mqttClient.on('connect', () => {
   isMqttConnected = true;
   console.log(`[MQTT] Berhasil terhubung ke broker: ${MQTT_BROKER_URL}`);
+  mqttClient.subscribe(MQTT_GPS_TOPIC, (err) => {
+    if (!err) {
+      console.log(`[MQTT] Subscribe telemetry GPS: ${MQTT_GPS_TOPIC}`);
+    }
+  });
+});
+
+mqttClient.on('message', (topic, message) => {
+  if (topic === MQTT_GPS_TOPIC) {
+    try {
+      const parsed = JSON.parse(message.toString());
+      if (parsed && typeof parsed.stream_url === 'string' && /^https?:\/\//i.test(parsed.stream_url)) {
+        latestPiStreamUrl = parsed.stream_url;
+      }
+    } catch (_e) {
+      // Abaikan payload non-JSON
+    }
+  }
 });
 
 mqttClient.on('error', (err) => {
@@ -91,25 +113,93 @@ function publishToMqtt(topic, payload) {
 // --------------------------------------------------------------------
 let pool = null;
 let isDbConnected = false;
-const inMemoryReports = []; // Fallback in-memory jika PostgreSQL belum dikonfigurasi
+let hasPostGis = false;
+const inMemoryReports = []; // Fallback in-memory jika PostgreSQL tidak aktif
 
-if (process.env.DATABASE_URL) {
+async function initDatabase() {
+  if (!process.env.DATABASE_URL) return;
   pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     connectionTimeoutMillis: 3000,
   });
 
-  pool.query('SELECT NOW(), PostGIS_Version()', (err, res) => {
-    if (err) {
-      console.warn(`[DATABASE] Tidak dapat terhubung ke PostgreSQL/PostGIS: ${err.message}`);
-      console.warn(`[DATABASE] Sistem otomatis beralih ke Standalone Mode (In-Memory Geofencing)!`);
-      isDbConnected = false;
-    } else {
-      isDbConnected = true;
-      console.log(`[DATABASE] Terhubung ke PostgreSQL. PostGIS Version: ${res.rows[0].postgis_version}`);
+  try {
+    await pool.query('SELECT NOW()');
+    isDbConnected = true;
+
+    try {
+      const pgis = await pool.query('SELECT PostGIS_Version()');
+      hasPostGis = true;
+      console.log(`[DATABASE] Terhubung ke PostgreSQL + PostGIS (${pgis.rows[0].postgis_version})`);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS reports (
+          id VARCHAR(64) PRIMARY KEY,
+          short_code VARCHAR(16) NOT NULL UNIQUE,
+          device_id VARCHAR(64) NOT NULL,
+          latitude DOUBLE PRECISION NOT NULL,
+          longitude DOUBLE PRECISION NOT NULL,
+          geom geometry(Point, 4326) NOT NULL,
+          address TEXT,
+          severity VARCHAR(20) NOT NULL DEFAULT 'sedang',
+          description TEXT,
+          photo_url TEXT,
+          status VARCHAR(20) NOT NULL DEFAULT 'menunggu',
+          report_count INTEGER NOT NULL DEFAULT 1,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_reports_geom ON reports USING GIST (geom);
+        CREATE TABLE IF NOT EXISTS report_logs (
+          id BIGSERIAL PRIMARY KEY,
+          report_id VARCHAR(64) NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+          device_id VARCHAR(64) NOT NULL,
+          action VARCHAR(32) NOT NULL,
+          ip_address VARCHAR(45),
+          user_agent TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+    } catch (_postgisErr) {
+      hasPostGis = false;
+      console.log('[DATABASE] Terhubung ke PostgreSQL (mode Haversine tanpa ekstensi PostGIS).');
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS reports (
+          id VARCHAR(64) PRIMARY KEY,
+          short_code VARCHAR(16) NOT NULL UNIQUE,
+          device_id VARCHAR(64) NOT NULL,
+          latitude DOUBLE PRECISION NOT NULL,
+          longitude DOUBLE PRECISION NOT NULL,
+          address TEXT,
+          severity VARCHAR(20) NOT NULL DEFAULT 'sedang',
+          description TEXT,
+          photo_url TEXT,
+          status VARCHAR(20) NOT NULL DEFAULT 'menunggu',
+          report_count INTEGER NOT NULL DEFAULT 1,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status);
+        CREATE INDEX IF NOT EXISTS idx_reports_updated_at ON reports(updated_at DESC);
+        CREATE TABLE IF NOT EXISTS report_logs (
+          id BIGSERIAL PRIMARY KEY,
+          report_id VARCHAR(64) NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+          device_id VARCHAR(64) NOT NULL,
+          action VARCHAR(32) NOT NULL,
+          ip_address VARCHAR(45),
+          user_agent TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
     }
-  });
+  } catch (err) {
+    console.warn(`[DATABASE] Tidak dapat terhubung ke PostgreSQL: ${err.message}`);
+    console.warn('[DATABASE] Sistem otomatis beralih ke Standalone Mode (In-Memory Geofencing)!');
+    isDbConnected = false;
+    hasPostGis = false;
+  }
 }
+
+initDatabase();
 
 // --------------------------------------------------------------------
 // Konfigurasi Penyimpanan Gambar (Multer)
@@ -133,18 +223,110 @@ const fileFilter = (req, file, cb) => {
   }
 };
 
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // Maks 15MB
+const MAX_PATROL_REPORTS_PER_HOUR = parseInt(process.env.MAX_PATROL_REPORTS_PER_HOUR || '120', 10);
+
 const upload = multer({
   storage: storage,
   fileFilter: fileFilter,
-  limits: { fileSize: 15 * 1024 * 1024 }, // Maks 15MB
+  limits: { fileSize: MAX_IMAGE_BYTES },
 });
 
+/**
+ * Validasi dan simpan gambar Base64 (raw atau data URI) ke folder uploads.
+ * Mengembalikan nama file tersimpan, atau null jika tidak ada payload Base64.
+ */
+function saveBase64Image(base64Input) {
+  if (!base64Input || typeof base64Input !== 'string') {
+    return null;
+  }
+
+  let rawData = base64Input.trim();
+  const dataUriMatch = rawData.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([\s\S]+)$/i);
+  if (dataUriMatch) {
+    rawData = dataUriMatch[2].trim();
+  }
+
+  // Bersihkan whitespace/newline pada string Base64
+  rawData = rawData.replace(/\s+/g, '');
+  if (!rawData) {
+    return null;
+  }
+
+  const buffer = Buffer.from(rawData, 'base64');
+  if (!buffer || buffer.length === 0) {
+    const err = new Error('Data Base64 gambar kosong atau tidak valid.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (buffer.length > MAX_IMAGE_BYTES) {
+    const err = new Error('Ukuran gambar Base64 melebihi batas maksimal 15MB.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // Deteksi ekstensi dari magic bytes agar aman dari file non-gambar
+  let ext = null;
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    ext = '.jpg';
+  } else if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    ext = '.png';
+  } else if (
+    buffer.length >= 12 &&
+    buffer.toString('ascii', 0, 4) === 'RIFF' &&
+    buffer.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    ext = '.webp';
+  }
+
+  if (!ext) {
+    const err = new Error('Format gambar Base64 harus berupa JPEG, PNG, atau WEBP yang valid.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const uniqueName = `report_${Date.now()}_${Math.random().toString(36).substring(2, 7)}${ext}`;
+  const fullPath = path.join(UPLOADS_DIR, uniqueName);
+  fs.writeFileSync(fullPath, buffer);
+  return uniqueName;
+}
+
+function buildPhotoUrl(req, filename) {
+  if (!filename) return '';
+  const configured = process.env.SERVER_BASE_URL;
+  if (configured && !configured.includes('localhost') && !configured.includes('127.0.0.1')) {
+    return `${configured.replace(/\/+$/, '')}/uploads/${filename}`;
+  }
+  const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = req.get('host');
+  if (host) {
+    return `${proto}://${host}/uploads/${filename}`;
+  }
+  return `${SERVER_BASE_URL.replace(/\/+$/, '')}/uploads/${filename}`;
+}
+
 // --------------------------------------------------------------------
-// In-Memory Rate Limiting per device_id (Max 5 laporan/jam)
+// In-Memory Rate Limiting per device_id (Warga: 5/jam, Patroli Pi: 120/jam)
 // --------------------------------------------------------------------
 const deviceReportTimestamps = new Map();
 
-function checkRateLimit(deviceId) {
+function isPatrolDevice(deviceId, body = {}) {
+  const idLower = String(deviceId || '').toLowerCase();
+  return (
+    idLower.startsWith('raspberrypi') ||
+    body.device_type === 'patrol' ||
+    body.source === 'raspberrypi'
+  );
+}
+
+function checkRateLimit(deviceId, maxLimit = MAX_REPORTS_PER_HOUR) {
   const now = Date.now();
   const windowMs = 60 * 60 * 1000; // 1 Jam
   let timestamps = deviceReportTimestamps.get(deviceId) || [];
@@ -152,7 +334,7 @@ function checkRateLimit(deviceId) {
   // Filter hanya timestamp dalam 1 jam terakhir
   timestamps = timestamps.filter((t) => now - t < windowMs);
 
-  if (timestamps.length >= MAX_REPORTS_PER_HOUR) {
+  if (timestamps.length >= maxLimit) {
     return false;
   }
 
@@ -178,6 +360,56 @@ function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
   return R * c; // Hasil dalam meter
+}
+
+// Helper Reverse Geocoding (OpenStreetMap Nominatim + cache grid ~11m)
+const geocodeCache = new Map();
+
+async function resolveAddress(lat, lon, rawAddress) {
+  const trimmed = String(rawAddress || '').trim();
+  const isGeneric =
+    !trimmed ||
+    trimmed.startsWith('Patroli AI') ||
+    trimmed.toLowerCase() === 'lokasi jalan publik';
+  if (!isGeneric) {
+    return trimmed;
+  }
+
+  const cacheKey = `${lat.toFixed(4)}_${lon.toFixed(4)}`;
+  if (geocodeCache.has(cacheKey)) {
+    return geocodeCache.get(cacheKey);
+  }
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=17&addressdetails=1`;
+    const resp = await fetch(url, {
+      headers: {
+        'User-Agent': 'CekJalan/1.0 (road-damage-monitoring)',
+        'Accept-Language': 'id,en',
+      },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (resp.ok) {
+      const json = await resp.json();
+      const addr = json.address || {};
+      const road = addr.road || addr.pedestrian || addr.residential || addr.neighbourhood || addr.suburb;
+      const district = addr.city_district || addr.suburb || addr.village;
+      const city = addr.city || addr.town || addr.county;
+      const parts = [road, district, city].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+      if (parts.length > 0) {
+        const resolved = parts.join(', ');
+        if (geocodeCache.size >= 2000) {
+          const firstKey = geocodeCache.keys().next().value;
+          geocodeCache.delete(firstKey);
+        }
+        geocodeCache.set(cacheKey, resolved);
+        return resolved;
+      }
+    }
+  } catch (_e) {
+    // Fallback diam-diam jika Nominatim timeout/offline
+  }
+  return trimmed || 'Lokasi jalan publik';
 }
 
 // Helper generate Short Code (#RPT-XXXX)
@@ -210,7 +442,9 @@ app.get('/api/health', (req, res) => {
     },
     database: {
       connected: isDbConnected,
-      mode: isDbConnected ? 'PostgreSQL/PostGIS' : 'Standalone In-Memory Geofencing',
+      mode: isDbConnected
+        ? (hasPostGis ? 'PostgreSQL/PostGIS' : 'PostgreSQL (Haversine Spatial)')
+        : 'Standalone In-Memory Geofencing',
     },
     version: '1.0.0',
   });
@@ -218,9 +452,10 @@ app.get('/api/health', (req, res) => {
 
 /**
  * 2. POST /api/reports - Buat atau Gabungkan Laporan Jalan Rusak
- * Mendukung multipart/form-data (foto kamera + metadata)
+ * Mendukung multipart/form-data (foto kamera) maupun JSON Base64 (photo_base64 / image_base64)
  */
 app.post('/api/reports', upload.single('photo'), async (req, res) => {
+  let savedBase64Filename = null;
   try {
     const {
       device_id,
@@ -230,9 +465,19 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
       description = '',
       address = '',
       client_report_id,
+      photo_base64,
+      image_base64,
+      stream_url,
     } = req.body;
 
+    if (typeof stream_url === 'string' && /^https?:\/\//i.test(stream_url)) {
+      latestPiStreamUrl = stream_url;
+    }
+
     if (!device_id || latitude === undefined || longitude === undefined) {
+      if (req.file && fs.existsSync(req.file.path)) {
+        fs.unlinkSync(req.file.path);
+      }
       return res.status(400).json({
         success: false,
         message: 'device_id, latitude, dan longitude wajib diisi.',
@@ -243,56 +488,94 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
     const lon = parseFloat(longitude);
 
     if (isNaN(lat) || isNaN(lon)) {
+      if (req.file && fs.existsSync(req.file.path)) {
+        fs.unlinkSync(req.file.path);
+      }
       return res.status(400).json({
         success: false,
         message: 'Koordinat latitude atau longitude tidak valid.',
       });
     }
 
-    // A. Validasi Rate Limit (Maksimal 5 laporan per jam per device_id)
-    if (!checkRateLimit(device_id)) {
+    // A. Validasi Rate Limit (Warga: 5/jam, Unit Patroli Raspberry Pi: 120/jam)
+    const effectiveLimit = isPatrolDevice(device_id, req.body)
+      ? MAX_PATROL_REPORTS_PER_HOUR
+      : MAX_REPORTS_PER_HOUR;
+
+    if (!checkRateLimit(device_id, effectiveLimit)) {
       if (req.file && fs.existsSync(req.file.path)) {
         fs.unlinkSync(req.file.path); // Hapus foto jika melanggar batas
       }
       return res.status(429).json({
         success: false,
-        message: `Batas pengiriman laporan tercapai (maksimal ${MAX_REPORTS_PER_HOUR} laporan per jam per perangkat). Silakan coba lagi nanti.`,
+        message: `Batas pengiriman laporan tercapai (maksimal ${effectiveLimit} laporan per jam per perangkat). Silakan coba lagi nanti.`,
       });
     }
 
-    // Tentukan URL foto
+    // Tentukan URL foto (prioritaskan multipart req.file, lalu photo_base64 / image_base64)
     let photoUrl = '';
     if (req.file) {
-      photoUrl = `${SERVER_BASE_URL}/uploads/${req.file.filename}`;
+      photoUrl = buildPhotoUrl(req, req.file.filename);
+    } else {
+      const base64Payload = photo_base64 || image_base64;
+      if (base64Payload) {
+        savedBase64Filename = saveBase64Image(base64Payload);
+        if (savedBase64Filename) {
+          photoUrl = buildPhotoUrl(req, savedBase64Filename);
+        }
+      }
     }
+
+    const resolvedAddress = await resolveAddress(lat, lon, address);
+    const normalizedSeverity = ['ringan', 'sedang', 'berat'].includes(String(severity).toLowerCase())
+      ? String(severity).toLowerCase()
+      : 'sedang';
 
     // B. Logika Spasial Deteksi Duplikat (Radius 10 Meter)
     if (isDbConnected && pool) {
-      // Query PostGIS: Cari laporan aktif (status != 'selesai') dalam radius 10 meter
-      const dedupQuery = `
-        SELECT id, short_code, device_id, latitude, longitude, severity, description,
-               photo_url, status, report_count, created_at, updated_at,
-               ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography) AS distance_meters
-        FROM reports
-        WHERE status != 'selesai'
-          AND ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $3)
-        ORDER BY distance_meters ASC
-        LIMIT 1;
-      `;
-      const dedupResult = await pool.query(dedupQuery, [lon, lat, DEDUP_RADIUS]);
+      let existing = null;
+      if (hasPostGis) {
+        const dedupQuery = `
+          SELECT id, short_code, device_id, latitude, longitude, severity, description,
+                 photo_url, status, report_count, created_at, updated_at,
+                 ST_Distance(geom::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography) AS distance_meters
+          FROM reports
+          WHERE status != 'selesai'
+            AND ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $3)
+          ORDER BY distance_meters ASC
+          LIMIT 1;
+        `;
+        const dedupResult = await pool.query(dedupQuery, [lon, lat, DEDUP_RADIUS]);
+        if (dedupResult.rows.length > 0) existing = dedupResult.rows[0];
+      } else {
+        const activeRows = await pool.query(
+          `SELECT id, short_code, device_id, latitude, longitude, address, severity, description,
+                  photo_url, status, report_count, created_at, updated_at
+           FROM reports
+           WHERE status != 'selesai'`
+        );
+        let minDistance = 999999;
+        for (const row of activeRows.rows) {
+          const dist = calculateDistanceMeters(lat, lon, row.latitude, row.longitude);
+          if (dist <= DEDUP_RADIUS && dist < minDistance) {
+            minDistance = dist;
+            existing = { ...row, distance_meters: dist };
+          }
+        }
+      }
 
-      if (dedupResult.rows.length > 0) {
+      if (existing) {
         // --- DUPLIKASI DITEMUKAN: Gabungkan laporan & naikkan report_count (+1) ---
-        const existing = dedupResult.rows[0];
         const updateQuery = `
           UPDATE reports
           SET report_count = report_count + 1,
               updated_at = NOW(),
+              address = COALESCE(NULLIF($3, ''), address),
               photo_url = COALESCE(NULLIF($2, ''), photo_url)
           WHERE id = $1
           RETURNING *;
         `;
-        const updatedRes = await pool.query(updateQuery, [existing.id, photoUrl]);
+        const updatedRes = await pool.query(updateQuery, [existing.id, photoUrl, resolvedAddress]);
         const updatedReport = updatedRes.rows[0];
 
         // Catat ke audit log
@@ -310,6 +593,7 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
           timestamp: updatedReport.updated_at,
           latitude: updatedReport.latitude,
           longitude: updatedReport.longitude,
+          address: updatedReport.address,
           severity: updatedReport.severity,
           description: updatedReport.description,
           photo_url: updatedReport.photo_url,
@@ -331,22 +615,19 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
       const reportId = client_report_id || uuidv7();
       const shortCode = generateShortCode();
 
-      const insertQuery = `
-        INSERT INTO reports (id, short_code, device_id, latitude, longitude, geom, address, severity, description, photo_url, status, report_count, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, ST_SetSRID(ST_MakePoint($5, $4), 4326), $6, $7, $8, $9, 'menunggu', 1, NOW(), NOW())
-        RETURNING *;
-      `;
-      const insertRes = await pool.query(insertQuery, [
-        reportId,
-        shortCode,
-        device_id,
-        lat,
-        lon,
-        address,
-        severity,
-        description,
-        photoUrl,
-      ]);
+      const insertRes = hasPostGis
+        ? await pool.query(
+            `INSERT INTO reports (id, short_code, device_id, latitude, longitude, geom, address, severity, description, photo_url, status, report_count, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, ST_SetSRID(ST_MakePoint($5, $4), 4326), $6, $7, $8, $9, 'menunggu', 1, NOW(), NOW())
+             RETURNING *;`,
+            [reportId, shortCode, device_id, lat, lon, resolvedAddress, normalizedSeverity, description, photoUrl]
+          )
+        : await pool.query(
+            `INSERT INTO reports (id, short_code, device_id, latitude, longitude, address, severity, description, photo_url, status, report_count, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'menunggu', 1, NOW(), NOW())
+             RETURNING *;`,
+            [reportId, shortCode, device_id, lat, lon, resolvedAddress, normalizedSeverity, description, photoUrl]
+          );
       const newReport = insertRes.rows[0];
 
       // Catat ke audit log
@@ -364,6 +645,7 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
         timestamp: newReport.created_at,
         latitude: newReport.latitude,
         longitude: newReport.longitude,
+        address: newReport.address,
         severity: newReport.severity,
         description: newReport.description,
         photo_url: newReport.photo_url,
@@ -406,6 +688,7 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
           timestamp: duplicateReport.updated_at,
           latitude: duplicateReport.latitude,
           longitude: duplicateReport.longitude,
+          address: duplicateReport.address,
           severity: duplicateReport.severity,
           description: duplicateReport.description,
           photo_url: duplicateReport.photo_url,
@@ -431,8 +714,8 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
         device_id: device_id,
         latitude: lat,
         longitude: lon,
-        address: address,
-        severity: severity,
+        address: resolvedAddress,
+        severity: normalizedSeverity,
         description: description,
         photo_url: photoUrl,
         status: 'menunggu',
@@ -450,6 +733,7 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
         timestamp: newReport.created_at,
         latitude: newReport.latitude,
         longitude: newReport.longitude,
+        address: newReport.address,
         severity: newReport.severity,
         description: newReport.description,
         photo_url: newReport.photo_url,
@@ -467,10 +751,20 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
       });
     }
   } catch (error) {
+    if (req.file && fs.existsSync(req.file.path)) {
+      fs.unlinkSync(req.file.path);
+    }
+    if (savedBase64Filename) {
+      const base64Path = path.join(UPLOADS_DIR, savedBase64Filename);
+      if (fs.existsSync(base64Path)) {
+        fs.unlinkSync(base64Path);
+      }
+    }
     console.error('Error saat memproses laporan:', error);
-    return res.status(500).json({
+    const statusCode = error.statusCode || 500;
+    return res.status(statusCode).json({
       success: false,
-      message: 'Terjadi kesalahan pada server saat memproses laporan.',
+      message: statusCode === 400 ? error.message : 'Terjadi kesalahan pada server saat memproses laporan.',
       error: error.message,
     });
   }
@@ -625,6 +919,33 @@ app.patch('/api/reports/:id/status', async (req, res) => {
   }
 });
 
+function findReleaseApkPath() {
+  const candidatePaths = [
+    path.join(__dirname, 'release/cekjalan-release.apk'),
+    path.join(__dirname, '../release/cekjalan-release.apk'),
+    '/app/release/cekjalan-release.apk',
+  ];
+  for (const apkPath of candidatePaths) {
+    if (fs.existsSync(apkPath)) {
+      return apkPath;
+    }
+  }
+  return null;
+}
+
+function buildPublicBaseUrl(req) {
+  const configured = process.env.SERVER_BASE_URL;
+  if (configured && !configured.includes('localhost') && !configured.includes('127.0.0.1')) {
+    return configured.replace(/\/+$/, '');
+  }
+  const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = req.get('host');
+  if (host) {
+    return `${proto}://${host}`;
+  }
+  return SERVER_BASE_URL.replace(/\/+$/, '');
+}
+
 /**
  * 6. GET /api/app-update - Endpoint Pemeriksaan Pembaruan Aplikasi Mobile (OTA)
  */
@@ -632,9 +953,12 @@ app.get('/api/app-update', (req, res) => {
   const clientVersion = req.query.version || '1.0.0';
   const clientCode = parseInt(req.query.version_code || '1', 10);
 
-  const LATEST_VERSION = '1.0.1';
-  const LATEST_VERSION_CODE = 2;
+  const LATEST_VERSION = '1.0.2';
+  const LATEST_VERSION_CODE = 3;
   const hasUpdate = LATEST_VERSION_CODE > clientCode;
+  const apkPath = findReleaseApkPath();
+  const fileSizeBytes = apkPath ? fs.statSync(apkPath).size : 54597980;
+  const publicBase = buildPublicBaseUrl(req);
 
   return res.json({
     success: true,
@@ -643,10 +967,10 @@ app.get('/api/app-update', (req, res) => {
     version_code: LATEST_VERSION_CODE,
     current_version: clientVersion,
     is_mandatory: false,
-    release_notes: '• Perbaikan stabilitas beranda (anti-layar putih)\n• Penambahan fitur pembaruan langsung (In-App Auto Update)\n• Desain modern segmented filter GIS baru\n• Peningkatan keandalan koneksi MQTT & PostGIS',
+    release_notes: '• Penyesuaian resolusi URL foto & alamat otomatis OSM dari backend\n• Penandaan laporan AI Patroli Pi pada peta & rincian laporan\n• Banner sinkronisasi antrean offline & preset endpoint cepat\n• Perbaikan kode pendek (#RPT-XXXX) & pembaruan peta otomatis',
     download_url: 'https://github.com/idosiregar24/cekJalan/raw/main/release/cekjalan-release.apk',
-    direct_apk_url: `${SERVER_BASE_URL}/api/app-update/download`,
-    file_size_bytes: 54498972,
+    direct_apk_url: `${publicBase}/api/app-update/download`,
+    file_size_bytes: fileSizeBytes,
     published_at: new Date().toISOString(),
   });
 });
@@ -655,22 +979,142 @@ app.get('/api/app-update', (req, res) => {
  * 7. GET /api/app-update/download - Unduh Berkas APK Rilis Langsung
  */
 app.get('/api/app-update/download', (req, res) => {
-  const candidatePaths = [
-    path.join(__dirname, 'release/cekjalan-release.apk'),
-    path.join(__dirname, '../release/cekjalan-release.apk'),
-    '/app/release/cekjalan-release.apk',
-  ];
-
-  for (const apkPath of candidatePaths) {
-    if (fs.existsSync(apkPath)) {
-      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-      res.setHeader('Content-Disposition', 'attachment; filename="cekjalan-release.apk"');
-      return res.sendFile(apkPath);
-    }
+  const apkPath = findReleaseApkPath();
+  if (apkPath) {
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', 'attachment; filename="cekjalan-release.apk"');
+    return res.sendFile(apkPath);
   }
 
   // Fallback: Arahkan langsung ke repositori GitHub raw release
   return res.redirect('https://github.com/idosiregar24/cekJalan/raw/main/release/cekjalan-release.apk');
+});
+
+/**
+ * 8. Proxy Live Camera Stream & Status dari Raspberry Pi
+ */
+function resolveCameraTargetUrl(rawUrl, fallbackPath) {
+  const candidate = (typeof rawUrl === 'string' && rawUrl.trim()) ? rawUrl.trim() : latestPiStreamUrl;
+  const parsed = new URL(candidate);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Protokol URL kamera tidak valid.');
+  }
+  if (fallbackPath) {
+    parsed.pathname = fallbackPath;
+    parsed.search = '';
+  }
+  return parsed;
+}
+
+app.get('/api/camera/status', (req, res) => {
+  let target;
+  try {
+    target = resolveCameraTargetUrl(req.query.url, '/health');
+  } catch (err) {
+    return res.status(400).json({ online: false, error: err.message });
+  }
+
+  const client = target.protocol === 'https:' ? https : http;
+  const upstream = client.get(target, { timeout: 2500 }, (upRes) => {
+    let raw = '';
+    upRes.on('data', (chunk) => {
+      raw += chunk;
+    });
+    upRes.on('end', () => {
+      try {
+        const stats = JSON.parse(raw);
+        res.json({ online: upRes.statusCode === 200, streamUrl: latestPiStreamUrl, stats });
+      } catch (_e) {
+        res.json({ online: false, streamUrl: latestPiStreamUrl, error: 'Respon health kamera bukan JSON' });
+      }
+    });
+  });
+
+  upstream.on('timeout', () => {
+    upstream.destroy();
+    if (!res.headersSent) {
+      res.json({ online: false, streamUrl: latestPiStreamUrl, error: 'Timeout menghubungi kamera Raspberry Pi' });
+    }
+  });
+
+  upstream.on('error', (err) => {
+    if (!res.headersSent) {
+      res.json({ online: false, streamUrl: latestPiStreamUrl, error: err.message });
+    }
+  });
+});
+
+app.get('/api/camera/snapshot', (req, res) => {
+  let target;
+  try {
+    target = resolveCameraTargetUrl(req.query.url, '/snapshot.jpg');
+  } catch (err) {
+    return res.status(400).json({ success: false, message: err.message });
+  }
+
+  const client = target.protocol === 'https:' ? https : http;
+  const upstream = client.get(target, { timeout: 4000 }, (upRes) => {
+    if (upRes.statusCode !== 200) {
+      upRes.resume();
+      return res.status(upRes.statusCode || 502).json({ success: false, message: 'Snapshot kamera belum tersedia' });
+    }
+    res.setHeader('Content-Type', upRes.headers['content-type'] || 'image/jpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    upRes.pipe(res);
+  });
+
+  upstream.on('timeout', () => {
+    upstream.destroy();
+    if (!res.headersSent) {
+      res.status(504).json({ success: false, message: 'Timeout mengambil snapshot kamera' });
+    }
+  });
+
+  upstream.on('error', (err) => {
+    if (!res.headersSent) {
+      res.status(502).json({ success: false, message: `Kamera offline: ${err.message}` });
+    }
+  });
+});
+
+app.get('/api/camera/stream', (req, res) => {
+  let target;
+  try {
+    target = resolveCameraTargetUrl(req.query.url);
+  } catch (err) {
+    return res.status(400).json({ success: false, message: err.message });
+  }
+
+  const client = target.protocol === 'https:' ? https : http;
+  const upstream = client.get(target, { timeout: 5000 }, (upRes) => {
+    if (upRes.statusCode !== 200) {
+      upRes.resume();
+      return res.status(upRes.statusCode || 502).end();
+    }
+    res.writeHead(200, {
+      'Content-Type': upRes.headers['content-type'] || 'multipart/x-mixed-replace; boundary=frame',
+      'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+      Connection: 'keep-alive',
+    });
+    upRes.pipe(res);
+  });
+
+  req.on('close', () => {
+    upstream.destroy();
+  });
+
+  upstream.on('timeout', () => {
+    upstream.destroy();
+    if (!res.headersSent) {
+      res.status(504).end();
+    }
+  });
+
+  upstream.on('error', () => {
+    if (!res.headersSent) {
+      res.status(502).end();
+    }
+  });
 });
 
 // --------------------------------------------------------------------

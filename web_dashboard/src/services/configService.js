@@ -9,7 +9,7 @@ const isBrowser = typeof window !== 'undefined';
 const isHttps = isBrowser && window.location.protocol === 'https:';
 
 export const getDefaultConfig = () => {
-  const origin = isBrowser ? window.location.origin : 'http://localhost:3000';
+  const origin = isBrowser ? window.location.origin : 'http://localhost:5000';
   const host = isBrowser ? window.location.host : 'localhost:8080';
 
   // Jika dibuka di HTTPS (seperti domain https://cekjalan.idosiregar.my.id),
@@ -24,6 +24,7 @@ export const getDefaultConfig = () => {
     mqttBrokerUrl: defaultMqtt,
     topicRoadDamage: 'jalan/rusak/laporan',
     topicGps: 'gps/bs708/data',
+    cameraStreamUrl: 'http://192.168.137.105:8081/stream.mjpg',
     soundAlerts: true,
     mapTile: 'osm',
     autoRefreshInterval: 30,

@@ -341,6 +341,18 @@ export default function DashboardOverview({
     });
   }, [reports, active, gpsDevices, filterSeverity, searchQuery, onSelectReport]);
 
+  const lastAutoCenteredIdRef = useRef(null);
+
+  // Otomatis arahkan peta ke titik laporan terbaru / terpilih saat berubah
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !active || !active.id || !active.latitude || !active.longitude) return;
+    if (lastAutoCenteredIdRef.current !== active.id) {
+      lastAutoCenteredIdRef.current = active.id;
+      map.flyTo([active.latitude, active.longitude], 15, { duration: 0.7 });
+    }
+  }, [active?.id, active?.latitude, active?.longitude]);
+
   const handleZoomIn = () => mapInstanceRef.current?.zoomIn();
   const handleZoomOut = () => mapInstanceRef.current?.zoomOut();
   const handleRecenter = () => {

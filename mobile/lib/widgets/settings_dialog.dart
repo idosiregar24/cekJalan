@@ -144,6 +144,18 @@ class _SettingsDialogState extends State<SettingsDialog> {
               ),
               const SizedBox(height: 20),
 
+              // Preset Endpoint Cepat
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  _buildPresetChip('Domain Publik', 'https://cekjalan.idosiregar.my.id'),
+                  _buildPresetChip('Home Server LAN', 'http://192.168.1.33:8080'),
+                  _buildPresetChip('Lokal Laptop', 'http://192.168.137.1:5000'),
+                ],
+              ),
+              const SizedBox(height: 12),
+
               // Form Input
               _buildFieldLabel('Base URL Backend API:'),
               TextField(
@@ -244,28 +256,28 @@ class _SettingsDialogState extends State<SettingsDialog> {
                   ),
                 ),
 
-              // Tombol Tes Koneksi & Reset
-              Row(
+              // Tombol Tes Koneksi, Cek Update & Reset (Wrap agar aman di layar sempit)
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _isTesting ? null : _handleTestConnection,
-                      icon: _isTesting
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.network_check_rounded, size: 16),
-                      label: Text(_isTesting ? 'Menguji...' : 'Tes Koneksi'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppTheme.textPrimary,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
+                  OutlinedButton.icon(
+                    onPressed: _isTesting ? null : _handleTestConnection,
+                    icon: _isTesting
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.network_check_rounded, size: 16),
+                    label: Text(_isTesting ? 'Menguji...' : 'Tes Koneksi'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.textPrimary,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                   ),
-                  const SizedBox(width: 10),
                   OutlinedButton.icon(
                     onPressed: () {
                       Navigator.of(context).pop();
@@ -276,6 +288,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppTheme.accentGreen,
                       side: const BorderSide(color: AppTheme.accentGreen),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                   ),
                   TextButton(
@@ -314,6 +328,30 @@ class _SettingsDialogState extends State<SettingsDialog> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildPresetChip(String label, String url) {
+    final isSelected = _apiController.text.trim() == url;
+    return ActionChip(
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: isSelected ? AppTheme.accentBlue : AppTheme.textSecondary,
+        ),
+      ),
+      backgroundColor: isSelected ? AppTheme.pastelBlue : const Color(0xFFF4F4F6),
+      side: BorderSide(
+        color: isSelected ? AppTheme.accentBlue.withValues(alpha: 0.4) : Colors.transparent,
+      ),
+      onPressed: () {
+        setState(() {
+          _apiController.text = url;
+          _testResultText = null;
+        });
+      },
     );
   }
 

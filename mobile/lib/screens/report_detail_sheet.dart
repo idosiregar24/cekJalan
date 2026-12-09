@@ -138,7 +138,7 @@ class ReportDetailSheet extends StatelessWidget {
                         ),
                         const SizedBox(height: 8),
 
-                        // Jumlah Pelapor Warga
+                        // Jumlah Pelapor Warga / Deteksi Patroli AI
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(
@@ -148,10 +148,16 @@ class ReportDetailSheet extends StatelessWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.people_alt_rounded, size: 14, color: AppTheme.textPrimary),
+                              Icon(
+                                report.isPatrolReport ? Icons.smart_toy_rounded : Icons.people_alt_rounded,
+                                size: 14,
+                                color: report.isPatrolReport ? AppTheme.accentBlue : AppTheme.textPrimary,
+                              ),
                               const SizedBox(width: 6),
                               Text(
-                                '${report.reportCount} Warga telah melaporkan titik ini',
+                                report.isPatrolReport
+                                    ? 'AI Patroli Pi • ${report.reportCount} deteksi'
+                                    : '${report.reportCount} Warga telah melaporkan titik ini',
                                 style: const TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
@@ -257,14 +263,15 @@ class ReportDetailSheet extends StatelessWidget {
   }
 
   Widget _buildImagePreview() {
+    final resolvedUrl = report.resolvedPhotoUrl;
     if (report.localPhotoPath != null && File(report.localPhotoPath!).existsSync()) {
       return Image.file(
         File(report.localPhotoPath!),
         fit: BoxFit.cover,
       );
-    } else if (report.photoUrl.isNotEmpty) {
+    } else if (resolvedUrl.isNotEmpty) {
       return Image.network(
-        report.photoUrl,
+        resolvedUrl,
         fit: BoxFit.cover,
         errorBuilder: (context, error, stackTrace) {
           return _buildFallbackImage();

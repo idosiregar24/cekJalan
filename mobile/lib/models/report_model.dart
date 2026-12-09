@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../config/app_config.dart';
 
 /// Model Laporan Jalan Rusak CekJalan
 class ReportModel {
@@ -36,6 +37,10 @@ class ReportModel {
     this.isSynced = true,
   })  : createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
+
+  bool get isPatrolReport => deviceId.toLowerCase().startsWith('raspberrypi');
+
+  String get resolvedPhotoUrl => AppConfig().resolvePhotoUrl(photoUrl);
 
   ReportModel copyWith({
     String? id,

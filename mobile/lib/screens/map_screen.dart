@@ -1,9 +1,11 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import '../config/app_config.dart';
 import '../models/report_model.dart';
 import '../services/api_service.dart';
 import '../services/offline_queue_service.dart';
@@ -13,7 +15,9 @@ import 'report_detail_sheet.dart';
 
 /// Halaman Peta Interaktif (Full-Screen Map View)
 class MapScreen extends StatefulWidget {
-  const MapScreen({super.key});
+  final ValueListenable<int>? refreshTrigger;
+
+  const MapScreen({super.key, this.refreshTrigger});
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -36,6 +40,21 @@ class _MapScreenState extends State<MapScreen> {
   void initState() {
     super.initState();
     _loadLocationAndReports();
+    _queueService.addListener(_onDataSourceChanged);
+    AppConfig().addListener(_onDataSourceChanged);
+    widget.refreshTrigger?.addListener(_onDataSourceChanged);
+  }
+
+  @override
+  void dispose() {
+    _queueService.removeListener(_onDataSourceChanged);
+    AppConfig().removeListener(_onDataSourceChanged);
+    widget.refreshTrigger?.removeListener(_onDataSourceChanged);
+    super.dispose();
+  }
+
+  void _onDataSourceChanged() {
+    _fetchRemoteReports();
   }
 
   Future<void> _loadLocationAndReports() async {
@@ -60,13 +79,22 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _fetchRemoteReports() async {
     final remoteList = await ApiService().fetchReports();
+    final mergedById = <String, ReportModel>{};
+    for (final r in remoteList) {
+      mergedById[r.id] = r;
+    }
+    for (final pending in _queueService.pendingQueue) {
+      mergedById.putIfAbsent(pending.id, () => pending);
+    }
+    if (mergedById.isEmpty) {
+      for (final local in _queueService.localReports) {
+        mergedById[local.id] = local;
+      }
+    }
+
     if (mounted) {
       setState(() {
-        if (remoteList.isNotEmpty) {
-          _allReports = remoteList;
-        } else {
-          _allReports = _queueService.localReports;
-        }
+        _allReports = mergedById.values.toList();
         _calculateNearestDamage();
       });
     }
@@ -266,20 +294,36 @@ class _MapScreenState extends State<MapScreen> {
             ),
           ),
 
-          // Tombol Kembali ke Lokasi Saya
+          // Tombol Kontrol Peta (Refresh & Lokasi Saya)
           Positioned(
             right: 20,
             bottom: _selectedReport != null ? 240 : 120,
-            child: FloatingActionButton.small(
-              heroTag: 'my_loc_btn',
-              onPressed: () {
-                _mapController.animateTo(_currentLocation);
-              },
-              backgroundColor: Colors.white,
-              foregroundColor: AppTheme.textPrimary,
-              elevation: 4,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              child: const Icon(Icons.my_location_rounded, size: 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FloatingActionButton.small(
+                  heroTag: 'refresh_map_btn',
+                  tooltip: 'Muat ulang laporan',
+                  onPressed: _fetchRemoteReports,
+                  backgroundColor: Colors.white,
+                  foregroundColor: AppTheme.textPrimary,
+                  elevation: 4,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  child: const Icon(Icons.refresh_rounded, size: 20),
+                ),
+                const SizedBox(height: 8),
+                FloatingActionButton.small(
+                  heroTag: 'my_loc_btn',
+                  onPressed: () {
+                    _mapController.animateTo(_currentLocation);
+                  },
+                  backgroundColor: Colors.white,
+                  foregroundColor: AppTheme.textPrimary,
+                  elevation: 4,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  child: const Icon(Icons.my_location_rounded, size: 20),
+                ),
+              ],
             ),
           ),
 
@@ -297,18 +341,39 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _buildPinMarker(ReportModel report, bool isSelected, bool isSevere) {
+    final statusLower = report.status.toLowerCase();
+    final Color pinColor;
+    final IconData pinIcon;
+
+    if (statusLower == 'selesai') {
+      pinColor = AppTheme.accentGreen;
+      pinIcon = Icons.check_rounded;
+    } else if (statusLower == 'diproses') {
+      pinColor = AppTheme.accentAmber;
+      pinIcon = Icons.construction_rounded;
+    } else if (isSevere) {
+      pinColor = AppTheme.accentPink;
+      pinIcon = Icons.warning_amber_rounded;
+    } else if (report.isPatrolReport) {
+      pinColor = AppTheme.accentBlue;
+      pinIcon = Icons.smart_toy_rounded;
+    } else {
+      pinColor = AppTheme.darkPill;
+      pinIcon = Icons.warning_amber_rounded;
+    }
+
     return Stack(
       alignment: Alignment.center,
       children: [
         // Pin Base Shape
         Container(
           decoration: BoxDecoration(
-            color: isSevere ? AppTheme.accentPink : AppTheme.darkPill,
+            color: pinColor,
             shape: BoxShape.circle,
             border: Border.all(color: Colors.white, width: isSelected ? 3 : 2),
             boxShadow: [
               BoxShadow(
-                color: (isSevere ? AppTheme.accentPink : Colors.black).withValues(alpha: 0.35),
+                color: pinColor.withValues(alpha: 0.35),
                 blurRadius: 8,
                 offset: const Offset(0, 3),
               ),
@@ -316,7 +381,7 @@ class _MapScreenState extends State<MapScreen> {
           ),
           child: Center(
             child: Icon(
-              Icons.warning_amber_rounded,
+              pinIcon,
               color: Colors.white,
               size: isSelected ? 22 : 18,
             ),
@@ -380,6 +445,20 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _buildBottomSummaryCard(ReportModel report) {
+    final statusLower = report.status.toLowerCase();
+    final Color badgeBg;
+    final Color badgeFg;
+    if (statusLower == 'selesai') {
+      badgeBg = AppTheme.pastelGreen;
+      badgeFg = AppTheme.accentGreen;
+    } else if (statusLower == 'diproses') {
+      badgeBg = AppTheme.pastelAmber;
+      badgeFg = AppTheme.accentAmber;
+    } else {
+      badgeBg = AppTheme.pastelPink;
+      badgeFg = AppTheme.accentPink;
+    }
+
     return PastelCard(
       colorType: PastelColorType.white,
       padding: const EdgeInsets.all(14),
@@ -414,12 +493,12 @@ class _MapScreenState extends State<MapScreen> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: AppTheme.pastelPink,
+                            color: badgeBg,
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
                             report.status.toUpperCase(),
-                            style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppTheme.accentPink),
+                            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: badgeFg),
                           ),
                         ),
                       ],
@@ -433,7 +512,9 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Tingkat: ${report.severity.toUpperCase()} • 👥 ${report.reportCount} Warga',
+                      report.isPatrolReport
+                          ? 'AI Patroli Pi • ${report.severity.toUpperCase()} • ${report.reportCount} deteksi'
+                          : 'Tingkat: ${report.severity.toUpperCase()} • ${report.reportCount} Warga',
                       style: const TextStyle(fontSize: 11, color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                     ),
                   ],
@@ -463,11 +544,12 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _buildThumbnail(ReportModel report) {
+    final resolvedUrl = report.resolvedPhotoUrl;
     if (report.localPhotoPath != null && File(report.localPhotoPath!).existsSync()) {
       return Image.file(File(report.localPhotoPath!), fit: BoxFit.cover);
-    } else if (report.photoUrl.isNotEmpty) {
+    } else if (resolvedUrl.isNotEmpty) {
       return Image.network(
-        report.photoUrl,
+        resolvedUrl,
         fit: BoxFit.cover,
         errorBuilder: (context, error, stackTrace) => Container(
           color: const Color(0xFFFFD1D8),

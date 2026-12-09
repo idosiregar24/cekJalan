@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
+import '../config/app_config.dart';
 import '../models/report_model.dart';
 import '../services/api_service.dart';
 import '../services/device_service.dart';
@@ -17,8 +20,13 @@ import 'report_detail_sheet.dart';
 /// Halaman Beranda & Riwayat ("Laporan Saya")
 class HomeScreen extends StatefulWidget {
   final VoidCallback onNavigateToMap;
+  final ValueListenable<int>? refreshTrigger;
 
-  const HomeScreen({super.key, required this.onNavigateToMap});
+  const HomeScreen({
+    super.key,
+    required this.onNavigateToMap,
+    this.refreshTrigger,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -37,16 +45,19 @@ class _HomeScreenState extends State<HomeScreen> {
   DateTime? _lastTapTime;
 
   String _searchQuery = '';
+  Timer? _updateCheckTimer;
 
   @override
   void initState() {
     super.initState();
     _initDeviceAndLocation();
     _queueService.addListener(_onQueueChanged);
+    AppConfig().addListener(_onConfigChanged);
+    widget.refreshTrigger?.addListener(_onExternalRefresh);
 
     // Auto-check pembaruan aplikasi langsung setelah beranda dimuat
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      Future.delayed(const Duration(milliseconds: 1500), () {
+      _updateCheckTimer = Timer(const Duration(milliseconds: 1500), () {
         if (mounted) {
           UpdateService.checkAndShowUpdate(context, silent: true);
         }
@@ -56,9 +67,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _updateCheckTimer?.cancel();
     _searchController.dispose();
     _queueService.removeListener(_onQueueChanged);
+    AppConfig().removeListener(_onConfigChanged);
+    widget.refreshTrigger?.removeListener(_onExternalRefresh);
     super.dispose();
+  }
+
+  void _onConfigChanged() {
+    _refreshReports();
+  }
+
+  void _onExternalRefresh() {
+    _refreshReports();
   }
 
   void _onQueueChanged() {
@@ -249,7 +271,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'Versi Terpasang: v1.0.1',
+                    'Versi Terpasang: v${AppConfig.appVersion}',
                     style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
                   ),
                   TextButton.icon(
@@ -315,19 +337,40 @@ class _HomeScreenState extends State<HomeScreen> {
 
                 // 2. Kolom Pencarian / Lacak ID Laporan (#RPT-XXXX)
                 _buildSearchBar(),
-                const SizedBox(height: 22),
+                const SizedBox(height: 18),
+
+                // 2b. Banner Antrean Offline jika ada laporan menunggu sync
+                if (_queueService.pendingQueue.isNotEmpty) ...[
+                  _buildPendingSyncBanner(),
+                  const SizedBox(height: 18),
+                ],
 
                 // 3. Kartu Laporan Aktif (Pastel Pink)
-                const Text(
-                  'Laporan Berjalan',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Laporan Berjalan',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+                    ),
+                    if (activeReports.isNotEmpty)
+                      Text(
+                        '${activeReports.length} Aktif',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.accentPink),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 if (activeReports.isNotEmpty)
-                  _buildActiveReportCard(activeReports.first)
+                  ...activeReports.take(3).map(
+                        (r) => Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _buildActiveReportCard(r),
+                        ),
+                      )
                 else
                   _buildEmptyActiveCard(),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
 
                 // 4. 4 Tombol Menu Cepat (Ikon Kotak Minimalis)
                 _buildQuickActionButtons(),
@@ -751,7 +794,59 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildPendingSyncBanner() {
+    final pendingCount = _queueService.pendingQueue.length;
+    final isSyncing = _queueService.isSyncing;
+
+    return PastelCard(
+      colorType: PastelColorType.amber,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(Icons.cloud_upload_rounded, color: AppTheme.accentAmber, size: 18),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$pendingCount Laporan Menunggu Sync',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+                ),
+                const Text(
+                  'Akan terkirim otomatis saat terhubung ke server.',
+                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: isSyncing ? null : () => _queueService.syncPendingQueue(),
+            child: isSyncing
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text(
+                    'Sync',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.accentAmber),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildThumbnail(ReportModel report) {
+    final resolvedUrl = report.resolvedPhotoUrl;
     if (report.localPhotoPath != null && File(report.localPhotoPath!).existsSync()) {
       return Image.file(
         File(report.localPhotoPath!),
@@ -761,9 +856,9 @@ class _HomeScreenState extends State<HomeScreen> {
           child: const Icon(Icons.image_outlined, color: AppTheme.accentPink),
         ),
       );
-    } else if (report.photoUrl.isNotEmpty) {
+    } else if (resolvedUrl.isNotEmpty) {
       return Image.network(
-        report.photoUrl,
+        resolvedUrl,
         fit: BoxFit.cover,
         errorBuilder: (context, error, stackTrace) => Container(
           color: const Color(0xFFFFD1D8),

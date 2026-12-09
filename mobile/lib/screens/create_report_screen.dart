@@ -195,7 +195,11 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
     if (!mounted) return;
 
     if (apiResult['success'] == true) {
-      final ReportModel submittedReport = (apiResult['data'] as ReportModel?) ??
+      final ReportModel? remoteData = apiResult['data'] as ReportModel?;
+      final ReportModel submittedReport = remoteData?.copyWith(
+            localPhotoPath: _imageFile?.path,
+            isSynced: true,
+          ) ??
           ReportModel(
             id: _reportId,
             shortCode: _shortCode,
@@ -220,8 +224,16 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
           : '✅ Laporan baru berhasil dikirim dan dipublikasikan ke peta pemantau!';
 
       _showSuccessDialog(msg, submittedReport);
+    } else if (apiResult['is_client_error'] == true) {
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(apiResult['message']?.toString() ?? 'Data laporan tidak valid.'),
+          backgroundColor: AppTheme.accentPink,
+        ),
+      );
     } else {
-      // Gagal koneksi / Offline -> Masukkan ke Antrean Offline Lokal
+      // Gagal koneksi / Offline / Rate limit -> Masukkan ke Antrean Offline Lokal
       final offlineReport = ReportModel(
         id: _reportId,
         shortCode: _shortCode,
@@ -240,8 +252,11 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
 
       setState(() => _isSubmitting = false);
 
+      final isRateLimited = apiResult['is_rate_limited'] == true;
       _showSuccessDialog(
-        '💾 Mode Offline: Tidak ada koneksi internet. Laporan telah disimpan di HP dan akan otomatis dikirim saat online.',
+        isRateLimited
+            ? '⏳ Batas pelaporan per jam sementara tercapai. Laporan disimpan aman di antrean lokal dan akan dikirim otomatis nanti.'
+            : '💾 Mode Offline: Tidak ada koneksi internet. Laporan telah disimpan di HP dan akan otomatis dikirim saat online.',
         offlineReport,
       );
     }

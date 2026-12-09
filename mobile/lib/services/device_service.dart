@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -5,6 +6,7 @@ import 'package:uuid/uuid.dart';
 class DeviceService {
   static const String _keyDeviceId = 'anon_device_id';
   static const Uuid _uuid = Uuid();
+  static final Random _random = Random.secure();
 
   static String? _cachedDeviceId;
 
@@ -42,7 +44,7 @@ class DeviceService {
     const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
     final randomStr = List.generate(
       4,
-      (index) => chars[DateTime.now().microsecond % chars.length],
+      (_) => chars[_random.nextInt(chars.length)],
     ).join();
     return '#RPT-$randomStr';
   }

@@ -80,7 +80,7 @@ docker compose up -d --build
 ```
 Semua service akan otomatis berjalan di latar belakang:
 - **Web Dashboard**: `http://<IP-HOME-SERVER>:8080`
-- **Backend API**: `http://<IP-HOME-SERVER>:3000`
+- **Backend API**: `http://<IP-HOME-SERVER>:5000`
 - **PostGIS Database**: `localhost:5432`
 
 ### Metode 2: Menjalankan Manual (Node.js)

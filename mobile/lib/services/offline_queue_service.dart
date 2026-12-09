@@ -126,13 +126,23 @@ class OfflineQueueService extends ChangeNotifier {
       if (result['success'] == true) {
         toRemove.add(report);
 
-        // Update laporan di histori lokal menjadi tersinkronisasi
-        final updated = (result['data'] as ReportModel?) ??
-            report.copyWith(isSynced: true);
+        // Update laporan di histori lokal menjadi tersinkronisasi sambil pertahankan foto lokal
+        final remoteReport = result['data'] as ReportModel?;
+        final updated = (remoteReport ?? report).copyWith(
+          localPhotoPath: report.localPhotoPath,
+          isSynced: true,
+        );
         final histIdx = _localReports.indexWhere((r) => r.id == report.id);
         if (histIdx >= 0) {
-          _localReports[histIdx] = updated.copyWith(isSynced: true);
+          _localReports[histIdx] = updated;
         }
+      } else if (result['is_rate_limited'] == true) {
+        // Berhenti sementara jika server membatasi 429 agar item tidak terus ditolak
+        debugPrint('[OFFLINE-QUEUE] Rate limit server tercapai, menunda sisa sinkronisasi.');
+        break;
+      } else if (result['is_client_error'] == true) {
+        // Payload tidak valid secara permanen; keluarkan dari antrean kirim ulang
+        toRemove.add(report);
       }
     }
 
