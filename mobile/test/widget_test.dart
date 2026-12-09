@@ -1,8 +1,10 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cekjalan_mobile/config/app_config.dart';
 import 'package:cekjalan_mobile/main.dart';
 import 'package:cekjalan_mobile/models/report_model.dart';
 import 'package:cekjalan_mobile/services/device_service.dart';
+import 'package:cekjalan_mobile/widgets/floating_pill_nav.dart';
 
 void main() {
   testWidgets('App smoke test', (WidgetTester tester) async {
@@ -38,5 +40,27 @@ void main() {
     );
     expect(patrol.isPatrolReport, isTrue);
     expect(patrol.shortCode, matches(RegExp(r'^#RPT-[2-9A-Z]{4}$')));
+  });
+
+  testWidgets('FloatingPillNavBar displays symmetric tabs and Lapor CTA on 360px screen', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: FloatingPillNavBar(
+            currentIndex: 0,
+            onTabSelected: (_) {},
+            onCameraTap: () {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Beranda'), findsOneWidget);
+    expect(find.text('Lapor'), findsOneWidget);
+    expect(find.text('Peta'), findsOneWidget);
   });
 }

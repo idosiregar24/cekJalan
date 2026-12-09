@@ -363,6 +363,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final activeReports = filtered.where((r) => r.status != 'selesai').toList();
     final resolvedReports = filtered.where((r) => r.status == 'selesai').toList();
 
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+
     return Scaffold(
       backgroundColor: AppTheme.scaffoldBackground,
       body: SafeArea(
@@ -372,7 +374,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           color: AppTheme.accentPink,
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 120),
+            padding: EdgeInsets.fromLTRB(20, 16, 20, 114 + bottomInset),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -765,9 +767,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 child: Icon(icon, color: accent, size: 22),
               ),
               const SizedBox(height: 8),
-              Text(
-                label,
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                ),
               ),
             ],
           ),

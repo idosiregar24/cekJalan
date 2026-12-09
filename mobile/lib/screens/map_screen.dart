@@ -240,6 +240,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+
     return Scaffold(
       body: Stack(
         children: [
@@ -414,7 +416,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           // Tombol Kontrol Peta (Refresh & Lokasi Saya)
           Positioned(
             right: 20,
-            bottom: _selectedReport != null ? 240 : 120,
+            bottom: (_selectedReport != null ? 248.0 : 106.0) + bottomInset,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -449,7 +451,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             Positioned(
               left: 20,
               right: 20,
-              bottom: 115,
+              bottom: 102.0 + bottomInset,
               child: _buildBottomSummaryCard(_selectedReport!),
             ),
         ],
