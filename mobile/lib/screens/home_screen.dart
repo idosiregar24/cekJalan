@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
@@ -32,7 +33,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final OfflineQueueService _queueService = OfflineQueueService();
   final TextEditingController _searchController = TextEditingController();
 
@@ -46,11 +47,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String _searchQuery = '';
   Timer? _updateCheckTimer;
+  Timer? _reconnectTimer;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
+  bool _wasOffline = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initDeviceAndLocation();
+    _initConnectivityWatcher();
     _queueService.addListener(_onQueueChanged);
     AppConfig().addListener(_onConfigChanged);
     widget.refreshTrigger?.addListener(_onExternalRefresh);
@@ -67,12 +73,51 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _updateCheckTimer?.cancel();
+    _reconnectTimer?.cancel();
+    _connectivitySubscription?.cancel();
     _searchController.dispose();
     _queueService.removeListener(_onQueueChanged);
     AppConfig().removeListener(_onConfigChanged);
     widget.refreshTrigger?.removeListener(_onExternalRefresh);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshReports();
+      if (_queueService.pendingQueue.isNotEmpty && !_queueService.isSyncing) {
+        _queueService.syncPendingQueue();
+      }
+    }
+  }
+
+  Future<void> _initConnectivityWatcher() async {
+    try {
+      final initial = await Connectivity().checkConnectivity();
+      _wasOffline = !initial.any((r) => r != ConnectivityResult.none);
+    } catch (_) {}
+
+    _connectivitySubscription = Connectivity()
+        .onConnectivityChanged
+        .listen((List<ConnectivityResult> results) {
+      final isOnline = results.any((r) => r != ConnectivityResult.none);
+      if (!isOnline) {
+        _wasOffline = true;
+        return;
+      }
+      if (_wasOffline) {
+        _wasOffline = false;
+        _reconnectTimer?.cancel();
+        _reconnectTimer = Timer(const Duration(milliseconds: 1500), () {
+          if (!mounted) return;
+          _refreshReports();
+          _fetchLocationName();
+        });
+      }
+    });
   }
 
   void _onConfigChanged() {
@@ -797,6 +842,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildPendingSyncBanner() {
     final pendingCount = _queueService.pendingQueue.length;
     final isSyncing = _queueService.isSyncing;
+    final lastError = _queueService.lastSyncError;
 
     return PastelCard(
       colorType: PastelColorType.amber,
@@ -820,15 +866,23 @@ class _HomeScreenState extends State<HomeScreen> {
                   '$pendingCount Laporan Menunggu Sync',
                   style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
                 ),
-                const Text(
-                  'Akan terkirim otomatis saat terhubung ke server.',
-                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                Text(
+                  lastError != null && lastError.isNotEmpty
+                      ? lastError
+                      : 'Akan terkirim otomatis saat terhubung ke server.',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: lastError != null && lastError.isNotEmpty ? AppTheme.accentPink : AppTheme.textSecondary,
+                    fontWeight: lastError != null && lastError.isNotEmpty ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
           ),
           TextButton(
-            onPressed: isSyncing ? null : () => _queueService.syncPendingQueue(),
+            onPressed: isSyncing ? null : _handleManualSync,
             child: isSyncing
                 ? const SizedBox(
                     width: 14,
@@ -843,6 +897,33 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _handleManualSync() async {
+    final summary = await _queueService.syncPendingQueue();
+    if (!mounted) return;
+    final synced = (summary['synced'] as num?)?.toInt() ?? 0;
+    final error = summary['error']?.toString();
+
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    if (synced > 0) {
+      _refreshReports();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$synced laporan berhasil disinkronkan ke server!'),
+          backgroundColor: AppTheme.accentGreen,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } else if (error != null && error.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Sync tertunda: $error'),
+          backgroundColor: AppTheme.accentPink,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Widget _buildThumbnail(ReportModel report) {

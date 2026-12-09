@@ -94,7 +94,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       ),
       bottomNavigationBar: FloatingPillNavBar(
         currentIndex: _currentTabIndex,
-        onTabSelected: (index) => setState(() => _currentTabIndex = index),
+        onTabSelected: (index) {
+          setState(() => _currentTabIndex = index);
+          if (index == 1) {
+            _refreshTrigger.value++;
+          }
+        },
         onCameraTap: _onCameraPressed,
       ),
     );

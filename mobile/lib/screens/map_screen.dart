@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -23,7 +25,7 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-class _MapScreenState extends State<MapScreen> {
+class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   final MapController _mapController = MapController();
   final OfflineQueueService _queueService = OfflineQueueService();
 
@@ -36,21 +38,108 @@ class _MapScreenState extends State<MapScreen> {
   String _nearestStreetName = 'Memindai area sekitar...';
   double? _nearestDistanceMeters;
 
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
+  Timer? _reconnectTimer;
+  int _tileEpoch = 0;
+  bool _isOnline = true;
+  bool _needsTileReload = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _initConnectivity();
     _loadLocationAndReports();
     _queueService.addListener(_onDataSourceChanged);
     AppConfig().addListener(_onDataSourceChanged);
-    widget.refreshTrigger?.addListener(_onDataSourceChanged);
+    widget.refreshTrigger?.addListener(_onExternalRefresh);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _connectivitySubscription?.cancel();
+    _reconnectTimer?.cancel();
     _queueService.removeListener(_onDataSourceChanged);
     AppConfig().removeListener(_onDataSourceChanged);
-    widget.refreshTrigger?.removeListener(_onDataSourceChanged);
+    widget.refreshTrigger?.removeListener(_onExternalRefresh);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkAndReloadIfOnline();
+    }
+  }
+
+  Future<void> _initConnectivity() async {
+    try {
+      final initial = await Connectivity().checkConnectivity();
+      final online = initial.any((r) => r != ConnectivityResult.none);
+      if (mounted) {
+        setState(() {
+          _isOnline = online;
+          if (!online) _needsTileReload = true;
+        });
+      }
+    } catch (_) {}
+
+    _connectivitySubscription = Connectivity()
+        .onConnectivityChanged
+        .listen((List<ConnectivityResult> results) {
+      final online = results.any((r) => r != ConnectivityResult.none);
+      if (!mounted) return;
+      if (!online) {
+        setState(() {
+          _isOnline = false;
+          _needsTileReload = true;
+        });
+        return;
+      }
+
+      final shouldReload = !_isOnline || _needsTileReload || _allReports.isEmpty;
+      setState(() => _isOnline = true);
+      if (shouldReload) {
+        _reconnectTimer?.cancel();
+        _reconnectTimer = Timer(const Duration(milliseconds: 1200), () {
+          if (mounted) _reloadMapAndReports();
+        });
+      }
+    });
+  }
+
+  Future<void> _checkAndReloadIfOnline() async {
+    try {
+      final current = await Connectivity().checkConnectivity();
+      final online = current.any((r) => r != ConnectivityResult.none);
+      if (!mounted) return;
+      setState(() {
+        _isOnline = online;
+        if (!online) _needsTileReload = true;
+      });
+      if (online && (_needsTileReload || _allReports.isEmpty || !_hasLocation)) {
+        await _reloadMapAndReports();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _reloadMapAndReports() async {
+    if (!mounted) return;
+    setState(() {
+      _tileEpoch++;
+      _needsTileReload = false;
+    });
+    if (!_hasLocation) {
+      await _loadLocationAndReports();
+    } else {
+      await _fetchRemoteReports();
+    }
+  }
+
+  void _onExternalRefresh() {
+    _checkAndReloadIfOnline();
+    _fetchRemoteReports();
   }
 
   void _onDataSourceChanged() {
@@ -168,8 +257,10 @@ class _MapScreenState extends State<MapScreen> {
             ),
             children: [
               TileLayer(
+                key: ValueKey('osm_$_tileEpoch'),
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.cekjalan.app',
+                userAgentPackageName: 'com.cekjalan.app.cekjalan_mobile',
+                evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
               ),
 
               // Marker Lokasi Pengguna
@@ -294,6 +385,32 @@ class _MapScreenState extends State<MapScreen> {
             ),
           ),
 
+          if (!_isOnline)
+            SafeArea(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Container(
+                  margin: const EdgeInsets.only(top: 76),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppTheme.darkPill.withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.wifi_off_rounded, color: Colors.white, size: 14),
+                      SizedBox(width: 6),
+                      Text(
+                        'Offline — menunggu jaringan untuk muat peta',
+                        style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
           // Tombol Kontrol Peta (Refresh & Lokasi Saya)
           Positioned(
             right: 20,
@@ -303,8 +420,8 @@ class _MapScreenState extends State<MapScreen> {
               children: [
                 FloatingActionButton.small(
                   heroTag: 'refresh_map_btn',
-                  tooltip: 'Muat ulang laporan',
-                  onPressed: _fetchRemoteReports,
+                  tooltip: 'Muat ulang peta & laporan',
+                  onPressed: _reloadMapAndReports,
                   backgroundColor: Colors.white,
                   foregroundColor: AppTheme.textPrimary,
                   elevation: 4,

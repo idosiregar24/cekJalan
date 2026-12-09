@@ -74,7 +74,7 @@ class ApiService {
     }
 
     try {
-      final streamedResponse = await request.send().timeout(const Duration(seconds: 15));
+      final streamedResponse = await request.send().timeout(const Duration(seconds: 25));
       final response = await http.Response.fromStream(streamedResponse);
 
       Map<String, dynamic> json = {};

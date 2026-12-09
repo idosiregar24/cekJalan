@@ -18,22 +18,63 @@ class OfflineQueueService extends ChangeNotifier {
   final List<ReportModel> _pendingQueue = [];
   final List<ReportModel> _localReports = [];
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
+  Timer? _connectivityDebounceTimer;
+  Timer? _retryTimer;
   bool _isSyncing = false;
+  String? _lastSyncError;
 
   List<ReportModel> get pendingQueue => List.unmodifiable(_pendingQueue);
   List<ReportModel> get localReports => List.unmodifiable(_localReports);
   bool get isSyncing => _isSyncing;
+  String? get lastSyncError => _lastSyncError;
 
   /// Inisialisasi antrean lokal & listener konektivitas
   Future<void> init() async {
     await _loadFromPrefs();
 
+    _connectivitySubscription?.cancel();
     _connectivitySubscription = Connectivity()
         .onConnectivityChanged
         .listen((List<ConnectivityResult> results) {
       final isOnline = results.any((r) => r != ConnectivityResult.none);
-      if (isOnline && _pendingQueue.isNotEmpty && !_isSyncing) {
-        debugPrint('[OFFLINE-QUEUE] Koneksi internet terdeteksi. Memulai auto-sync...');
+      if (isOnline && _pendingQueue.isNotEmpty) {
+        // Beri jeda 1.5 detik agar DNS dan rute jaringan Android stabil terlebih dahulu
+        _connectivityDebounceTimer?.cancel();
+        _connectivityDebounceTimer = Timer(const Duration(milliseconds: 1500), () {
+          if (_pendingQueue.isNotEmpty && !_isSyncing) {
+            debugPrint('[OFFLINE-QUEUE] Koneksi internet terdeteksi. Memulai auto-sync...');
+            syncPendingQueue();
+          }
+        });
+      }
+    });
+
+    // Cek konektivitas awal saat aplikasi dibuka jika masih ada antrean tertunda
+    if (_pendingQueue.isNotEmpty) {
+      _ensureRetryTimer();
+      try {
+        final current = await Connectivity().checkConnectivity();
+        final isOnline = current.any((r) => r != ConnectivityResult.none);
+        if (isOnline && !_isSyncing) {
+          syncPendingQueue();
+        }
+      } catch (_) {}
+    }
+  }
+
+  void _ensureRetryTimer() {
+    if (_pendingQueue.isEmpty) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      return;
+    }
+    _retryTimer ??= Timer.periodic(const Duration(seconds: 25), (_) {
+      if (_pendingQueue.isEmpty) {
+        _retryTimer?.cancel();
+        _retryTimer = null;
+        return;
+      }
+      if (!_isSyncing) {
         syncPendingQueue();
       }
     });
@@ -81,6 +122,7 @@ class OfflineQueueService extends ChangeNotifier {
     }
 
     await _saveToPrefs();
+    _ensureRetryTimer();
   }
 
   /// Update atau simpan laporan sukses ke riwayat lokal
@@ -95,13 +137,48 @@ class OfflineQueueService extends ChangeNotifier {
   }
 
   /// Sinkronisasikan antrean offline ke server saat internet kembali aktif
-  Future<void> syncPendingQueue() async {
-    if (_isSyncing || _pendingQueue.isEmpty) return;
+  Future<Map<String, dynamic>> syncPendingQueue() async {
+    if (_isSyncing) {
+      return {
+        'synced': 0,
+        'failed': 0,
+        'remaining': _pendingQueue.length,
+        'error': 'Sinkronisasi sedang berjalan...',
+      };
+    }
+    if (_pendingQueue.isEmpty) {
+      _lastSyncError = null;
+      _ensureRetryTimer();
+      return {
+        'synced': 0,
+        'failed': 0,
+        'remaining': 0,
+        'error': null,
+      };
+    }
+
+    try {
+      final connectivity = await Connectivity().checkConnectivity();
+      final isOnline = connectivity.any((r) => r != ConnectivityResult.none);
+      if (!isOnline) {
+        _lastSyncError = 'Perangkat sedang offline. Menunggu koneksi internet...';
+        notifyListeners();
+        return {
+          'synced': 0,
+          'failed': 0,
+          'remaining': _pendingQueue.length,
+          'error': _lastSyncError,
+        };
+      }
+    } catch (_) {}
 
     _isSyncing = true;
     notifyListeners();
 
-    final toRemove = <ReportModel>[];
+    final toRemoveIds = <String>{};
+    int syncedCount = 0;
+    int failedCount = 0;
+    String? latestError;
 
     for (final report in List<ReportModel>.from(_pendingQueue)) {
       File? photoFile;
@@ -124,7 +201,8 @@ class OfflineQueueService extends ChangeNotifier {
       );
 
       if (result['success'] == true) {
-        toRemove.add(report);
+        toRemoveIds.add(report.id);
+        syncedCount++;
 
         // Update laporan di histori lokal menjadi tersinkronisasi sambil pertahankan foto lokal
         final remoteReport = result['data'] as ReportModel?;
@@ -138,22 +216,40 @@ class OfflineQueueService extends ChangeNotifier {
         }
       } else if (result['is_rate_limited'] == true) {
         // Berhenti sementara jika server membatasi 429 agar item tidak terus ditolak
+        failedCount++;
+        latestError = result['message']?.toString() ?? 'Batas pengiriman 5 laporan/jam tercapai.';
         debugPrint('[OFFLINE-QUEUE] Rate limit server tercapai, menunda sisa sinkronisasi.');
         break;
       } else if (result['is_client_error'] == true) {
         // Payload tidak valid secara permanen; keluarkan dari antrean kirim ulang
-        toRemove.add(report);
+        toRemoveIds.add(report.id);
+        failedCount++;
+        latestError = result['message']?.toString() ?? 'Data laporan ditolak server.';
+      } else {
+        failedCount++;
+        latestError = result['message']?.toString() ?? 'Gagal menghubungi server.';
       }
     }
 
-    _pendingQueue.removeWhere((item) => toRemove.contains(item));
+    _pendingQueue.removeWhere((item) => toRemoveIds.contains(item.id));
+    _lastSyncError = _pendingQueue.isEmpty ? null : latestError;
     _isSyncing = false;
     await _saveToPrefs();
+    _ensureRetryTimer();
+
+    return {
+      'synced': syncedCount,
+      'failed': failedCount,
+      'remaining': _pendingQueue.length,
+      'error': latestError,
+    };
   }
 
   @override
   void dispose() {
     _connectivitySubscription?.cancel();
+    _connectivityDebounceTimer?.cancel();
+    _retryTimer?.cancel();
     super.dispose();
   }
 }
