@@ -126,27 +126,33 @@ class UpdateService {
     }
 
     // 2. Stream HTTP GET Download
-    final request = http.Request('GET', Uri.parse(url));
-    final response = await http.Client().send(request);
+    final client = http.Client();
+    IOSink? sink;
+    try {
+      final request = http.Request('GET', Uri.parse(url));
+      final response = await client.send(request).timeout(const Duration(seconds: 20));
 
-    if (response.statusCode != 200) {
-      throw Exception('Gagal mengunduh berkas (HTTP ${response.statusCode})');
+      if (response.statusCode != 200) {
+        throw Exception('Gagal mengunduh berkas (HTTP ${response.statusCode})');
+      }
+
+      final totalBytes = response.contentLength ?? 54000000;
+      int receivedBytes = 0;
+
+      sink = targetFile.openWrite();
+
+      await for (final chunk in response.stream) {
+        sink.add(chunk);
+        receivedBytes += chunk.length;
+        final progress = totalBytes > 0 ? (receivedBytes / totalBytes).clamp(0.0, 1.0) : 0.0;
+        onProgress(progress, receivedBytes, totalBytes);
+      }
+
+      await sink.flush();
+    } finally {
+      await sink?.close();
+      client.close();
     }
-
-    final totalBytes = response.contentLength ?? 54000000;
-    int receivedBytes = 0;
-
-    final sink = targetFile.openWrite();
-
-    await for (final chunk in response.stream) {
-      sink.add(chunk);
-      receivedBytes += chunk.length;
-      final progress = totalBytes > 0 ? (receivedBytes / totalBytes).clamp(0.0, 1.0) : 0.0;
-      onProgress(progress, receivedBytes, totalBytes);
-    }
-
-    await sink.flush();
-    await sink.close();
 
     return targetFile.path;
   }

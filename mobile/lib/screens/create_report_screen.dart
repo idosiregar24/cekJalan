@@ -1,11 +1,11 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models/report_model.dart';
 import '../services/api_service.dart';
 import '../services/device_service.dart';
+import '../services/location_service.dart';
 import '../services/offline_queue_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/pastel_card.dart';
@@ -67,6 +67,7 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
       );
 
       if (photo != null) {
+        if (!mounted) return;
         setState(() {
           _imageFile = File(photo.path);
         });
@@ -85,64 +86,37 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
     }
   }
 
-  /// Ambil Koordinat GPS Akurat & Reverse Geocoding
+  /// Ambil Koordinat GPS Akurat (dengan fallback posisi terakhir) & Reverse Geocoding
   Future<void> _fetchCurrentLocation() async {
     setState(() => _isLoadingLocation = true);
 
     try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
-        setState(() {
-          _addressText = 'GPS tidak aktif. Mohon aktifkan GPS perangkat.';
-          _isLoadingLocation = false;
-        });
-        return;
-      }
-
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) {
-          setState(() {
-            _addressText = 'Izin lokasi ditolak.';
-            _isLoadingLocation = false;
-          });
-          return;
-        }
-      }
-
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 10),
-        ),
+      final result = await LocationService.getCurrentOrLastPosition(
+        accuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 8),
       );
 
-      _currentPosition = position;
-
-      // Reverse geocoding untuk mendapatkan nama jalan
-      try {
-        final placemarks = await Geocoding().placemarkFromCoordinates(
-          position.latitude,
-          position.longitude,
+      if (result.position != null) {
+        _currentPosition = result.position;
+        _addressText = await LocationService.resolveReadableAddress(
+          result.position!.latitude,
+          result.position!.longitude,
         );
-
-        if (placemarks.isNotEmpty) {
-          final place = placemarks.first;
-          final street = place.street ?? place.name ?? '';
-          final subLocality = place.subLocality ?? place.locality ?? '';
-          final city = place.subAdministrativeArea ?? '';
-          final parts = [street, subLocality, city].where((s) => s.isNotEmpty).toList();
-          _addressText = parts.isNotEmpty
-              ? parts.join(', ')
-              : '${position.latitude.toStringAsFixed(6)}, ${position.longitude.toStringAsFixed(6)}';
-        } else {
-          _addressText = '${position.latitude.toStringAsFixed(6)}, ${position.longitude.toStringAsFixed(6)}';
+      } else {
+        _addressText = result.message ?? 'Gagal mendeteksi lokasi otomatis.';
+        if (result.status == LocationFetchStatus.permissionDeniedForever && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('Izin lokasi ditolak permanen. Buka Pengaturan untuk mengaktifkan.'),
+              action: SnackBarAction(
+                label: 'Pengaturan',
+                onPressed: () => Geolocator.openAppSettings(),
+              ),
+            ),
+          );
         }
-      } catch (_) {
-        _addressText = '${position.latitude.toStringAsFixed(6)}, ${position.longitude.toStringAsFixed(6)}';
       }
-    } catch (e) {
+    } catch (_) {
       _addressText = 'Gagal mendeteksi lokasi otomatis.';
     } finally {
       if (mounted) {

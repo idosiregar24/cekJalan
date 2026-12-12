@@ -34,25 +34,42 @@ class _UpdateDialogState extends State<UpdateDialog> {
       _errorMessage = null;
     });
 
-    final downloadUrl = widget.info.directApkUrl.isNotEmpty
+    final primaryUrl = widget.info.directApkUrl.isNotEmpty
         ? widget.info.directApkUrl
         : widget.info.downloadUrl;
+    final fallbackUrl = widget.info.downloadUrl;
 
     try {
-      final filePath = await UpdateService.downloadApk(
-        url: downloadUrl,
-        onProgress: (p, received, total) {
+      Future<String> runDownload(String url) {
+        return UpdateService.downloadApk(
+          url: url,
+          onProgress: (p, received, total) {
+            if (mounted) {
+              final recMb = (received / (1024 * 1024)).toStringAsFixed(1);
+              final totMb = (total / (1024 * 1024)).toStringAsFixed(1);
+              final pct = (p * 100).toInt();
+              setState(() {
+                _progress = p;
+                _statusText = 'Mengunduh APK: $pct% ($recMb / $totMb MB)';
+              });
+            }
+          },
+        );
+      }
+
+      String filePath;
+      try {
+        filePath = await runDownload(primaryUrl);
+      } catch (e) {
+        if (fallbackUrl.isNotEmpty && fallbackUrl != primaryUrl) {
           if (mounted) {
-            final recMb = (received / (1024 * 1024)).toStringAsFixed(1);
-            final totMb = (total / (1024 * 1024)).toStringAsFixed(1);
-            final pct = (p * 100).toInt();
-            setState(() {
-              _progress = p;
-              _statusText = 'Mengunduh APK: $pct% ($recMb / $totMb MB)';
-            });
+            setState(() => _statusText = 'Mencoba server cadangan...');
           }
-        },
-      );
+          filePath = await runDownload(fallbackUrl);
+        } else {
+          rethrow;
+        }
+      }
 
       if (mounted) {
         setState(() {

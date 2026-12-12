@@ -74,7 +74,17 @@ class _SlideToSubmitButtonState extends State<SlideToSubmitButton> {
           child: Stack(
             alignment: Alignment.centerLeft,
             children: [
-              // 1. Label Teks di Belakang Tombol
+              // 1. Sliding Track Fill (di belakang label teks agar tetap terbaca)
+              Container(
+                width: _dragPosition + (_knobWidth / 2),
+                height: _buttonHeight - 8,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFD1D8),
+                  borderRadius: BorderRadius.circular((_buttonHeight - 8) / 2),
+                ),
+              ),
+
+              // 2. Label Teks di Belakang Knob
               Center(
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -95,16 +105,6 @@ class _SlideToSubmitButtonState extends State<SlideToSubmitButton> {
                       size: 20,
                     ),
                   ],
-                ),
-              ),
-
-              // 2. Sliding Track Fill (Efek Warna Mengikuti Knob)
-              Container(
-                width: _dragPosition + (_knobWidth / 2),
-                height: _buttonHeight - 8,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFD1D8),
-                  borderRadius: BorderRadius.circular((_buttonHeight - 8) / 2),
                 ),
               ),
 

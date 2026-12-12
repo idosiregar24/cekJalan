@@ -73,6 +73,16 @@ class AppConfig extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Normalisasi URL backend agar selalu memiliki skema http/https dan tanpa trailing slash
+  static String normalizeBaseUrl(String raw) {
+    var normalized = raw.trim().replaceAll(RegExp(r'/+$'), '');
+    if (normalized.isEmpty) return defaultApiBaseUrl;
+    if (!normalized.startsWith('http://') && !normalized.startsWith('https://')) {
+      normalized = 'http://$normalized';
+    }
+    return normalized;
+  }
+
   /// Simpan konfigurasi baru
   Future<void> save({
     required String apiBaseUrl,
@@ -81,7 +91,7 @@ class AppConfig extends ChangeNotifier {
     required String mqttTopic,
   }) async {
     final prefs = await SharedPreferences.getInstance();
-    _apiBaseUrl = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    _apiBaseUrl = normalizeBaseUrl(apiBaseUrl);
     _mqttBroker = mqttBroker.trim();
     _mqttPort = mqttPort;
     _mqttTopic = mqttTopic.trim();
@@ -112,7 +122,7 @@ class AppConfig extends ChangeNotifier {
 
   /// Tes koneksi ke API Backend
   Future<Map<String, dynamic>> testConnection([String? testUrl]) async {
-    final url = (testUrl ?? _apiBaseUrl).trim().replaceAll(RegExp(r'/+$'), '');
+    final url = normalizeBaseUrl(testUrl ?? _apiBaseUrl);
     try {
       final response = await http
           .get(Uri.parse('$url/api/health'))
@@ -120,9 +130,11 @@ class AppConfig extends ChangeNotifier {
 
       if (response.statusCode == 200) {
         final body = jsonDecode(response.body);
+        final dbConnected = body is Map && body['database'] is Map && body['database']['connected'] == true;
+        final mqttConnected = body is Map && body['mqtt'] is Map && body['mqtt']['connected'] == true;
         return {
           'success': true,
-          'message': 'Berhasil terhubung ke Server Backend!',
+          'message': 'Terhubung! MQTT: ${mqttConnected ? "Aktif" : "Mati"} • DB: ${dbConnected ? "PostgreSQL" : "In-Memory"}',
           'data': body,
         };
       } else {

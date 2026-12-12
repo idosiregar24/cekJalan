@@ -127,13 +127,29 @@ class OfflineQueueService extends ChangeNotifier {
 
   /// Update atau simpan laporan sukses ke riwayat lokal
   Future<void> saveToLocalHistory(ReportModel report) async {
+    _upsertLocalReport(report);
+    await _saveToPrefs();
+  }
+
+  /// Simpan daftar laporan sekaligus agar penyimpanan lokal hanya berjalan 1x
+  Future<void> saveAllToLocalHistory(List<ReportModel> reports) async {
+    if (reports.isEmpty) return;
+    for (final report in reports) {
+      _upsertLocalReport(report);
+    }
+    await _saveToPrefs();
+  }
+
+  void _upsertLocalReport(ReportModel report) {
     final idx = _localReports.indexWhere((r) => r.id == report.id);
     if (idx >= 0) {
-      _localReports[idx] = report;
+      final existing = _localReports[idx];
+      _localReports[idx] = report.copyWith(
+        localPhotoPath: report.localPhotoPath ?? existing.localPhotoPath,
+      );
     } else {
       _localReports.insert(0, report);
     }
-    await _saveToPrefs();
   }
 
   /// Sinkronisasikan antrean offline ke server saat internet kembali aktif

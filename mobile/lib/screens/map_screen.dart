@@ -10,6 +10,7 @@ import 'package:latlong2/latlong.dart';
 import '../config/app_config.dart';
 import '../models/report_model.dart';
 import '../services/api_service.dart';
+import '../services/location_service.dart';
 import '../services/offline_queue_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/pastel_card.dart';
@@ -147,21 +148,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _loadLocationAndReports() async {
-    try {
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 6),
-        ),
-      );
-      if (mounted) {
-        setState(() {
-          _currentLocation = LatLng(pos.latitude, pos.longitude);
-          _hasLocation = true;
-        });
-        _mapController.move(_currentLocation, 15.0);
-      }
-    } catch (_) {}
+    final res = await LocationService.getCurrentOrLastPosition(
+      accuracy: LocationAccuracy.high,
+      timeLimit: const Duration(seconds: 6),
+    );
+    if (res.position != null && mounted) {
+      setState(() {
+        _currentLocation = LatLng(res.position!.latitude, res.position!.longitude);
+        _hasLocation = true;
+      });
+      _mapController.move(_currentLocation, 15.0);
+    }
 
     await _fetchRemoteReports();
   }
@@ -183,7 +180,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     if (mounted) {
       setState(() {
-        _allReports = mergedById.values.toList();
+        _allReports = mergedById.values
+            .where((r) => r.latitude.abs() > 0.0001 || r.longitude.abs() > 0.0001)
+            .toList();
         _calculateNearestDamage();
       });
     }

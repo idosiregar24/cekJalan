@@ -3,13 +3,13 @@ import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
 import '../config/app_config.dart';
 import '../models/report_model.dart';
 import '../services/api_service.dart';
 import '../services/device_service.dart';
+import '../services/location_service.dart';
 import '../services/offline_queue_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
@@ -148,36 +148,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _fetchLocationName() async {
-    try {
-      final pos = await Geolocator.getLastKnownPosition() ??
-          await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
-          );
-      final placemarks = await Geocoding().placemarkFromCoordinates(pos.latitude, pos.longitude);
-      if (placemarks.isNotEmpty && mounted) {
-        final p = placemarks.first;
-        final road = p.street ?? p.name ?? '';
-        final area = p.subLocality ?? p.locality ?? '';
-        final parts = [road, area].where((s) => s.isNotEmpty).toList();
-        setState(() {
-          _currentAddress = parts.isNotEmpty ? parts.join(', ') : 'Indonesia (GPS Aktif)';
-        });
-      }
-    } catch (_) {
+    final res = await LocationService.getCurrentOrLastPosition(
+      accuracy: LocationAccuracy.medium,
+      timeLimit: const Duration(seconds: 6),
+    );
+    if (res.position != null) {
+      final addr = await LocationService.resolveReadableAddress(
+        res.position!.latitude,
+        res.position!.longitude,
+        includeCity: false,
+        fallbackText: 'Indonesia (GPS Aktif)',
+      );
       if (mounted) {
-        setState(() {
-          _currentAddress = 'Indonesia (GPS Aktif)';
-        });
+        setState(() => _currentAddress = addr);
       }
+    } else if (mounted) {
+      setState(() {
+        _currentAddress = res.message ?? 'Indonesia (GPS Aktif)';
+      });
     }
   }
 
   Future<void> _refreshReports() async {
     if (_deviceId.isNotEmpty) {
       final remoteList = await ApiService().fetchReports(deviceId: _deviceId);
-      for (final r in remoteList) {
-        await _queueService.saveToLocalHistory(r);
-      }
+      await _queueService.saveAllToLocalHistory(remoteList);
     }
     if (mounted) {
       setState(() {});
@@ -358,7 +353,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final allReports = _queueService.localReports;
     final filtered = _searchQuery.isEmpty
         ? allReports
-        : allReports.where((r) => r.shortCode.toLowerCase().contains(_searchQuery.toLowerCase()) || r.address.toLowerCase().contains(_searchQuery.toLowerCase())).toList();
+        : allReports.where((r) {
+            final q = _searchQuery.toLowerCase();
+            return r.shortCode.toLowerCase().contains(q) ||
+                r.address.toLowerCase().contains(q) ||
+                r.description.toLowerCase().contains(q);
+          }).toList();
 
     final activeReports = filtered.where((r) => r.status != 'selesai').toList();
     final resolvedReports = filtered.where((r) => r.status == 'selesai').toList();
@@ -612,20 +612,43 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      report.shortCode,
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
+                    Flexible(
                       child: Text(
-                        report.status.toUpperCase(),
-                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.accentPink),
+                        report.shortCode,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
                       ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!report.isSynced) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: AppTheme.pastelAmber,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Text(
+                              'OFFLINE',
+                              style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppTheme.accentAmber),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            report.status.toUpperCase(),
+                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.accentPink),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

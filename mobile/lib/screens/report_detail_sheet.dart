@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/report_model.dart';
+import '../services/offline_queue_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/pastel_card.dart';
 
@@ -238,6 +239,43 @@ class ReportDetailSheet extends StatelessWidget {
                   ],
 
                   const SizedBox(height: 24),
+
+                  if (!report.isSynced) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton.icon(
+                        onPressed: () async {
+                          final summary = await OfflineQueueService().syncPendingQueue();
+                          if (!context.mounted) return;
+                          final synced = (summary['synced'] as num?)?.toInt() ?? 0;
+                          final err = summary['error']?.toString();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                synced > 0
+                                    ? 'Laporan berhasil disinkronkan!'
+                                    : (err ?? 'Sinkronisasi tertunda.'),
+                              ),
+                              backgroundColor: synced > 0 ? AppTheme.accentGreen : AppTheme.accentPink,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                          if (synced > 0) {
+                            Navigator.of(context).pop();
+                          }
+                        },
+                        icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+                        label: const Text('Kirim ke Server Sekarang', style: TextStyle(fontWeight: FontWeight.w700)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.accentAmber,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
 
                   // Tombol Tutup
                   SizedBox(
