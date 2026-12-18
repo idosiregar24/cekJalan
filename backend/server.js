@@ -27,6 +27,11 @@ const DEDUP_RADIUS = parseFloat(process.env.SPATIAL_DEDUP_RADIUS_METERS || '10.0
 const MAX_REPORTS_PER_HOUR = parseInt(process.env.MAX_REPORTS_PER_HOUR || '5', 10);
 const MQTT_GPS_TOPIC = process.env.MQTT_GPS_TOPIC || 'gps/bs708/data';
 let latestPiStreamUrl = process.env.PI_STREAM_URL || 'http://192.168.137.105:8081/stream.mjpg';
+const YOLO_SERVICE_URL = (process.env.YOLO_SERVICE_URL || 'http://172.24.0.1:5050').replace(/\/+$/, '');
+const YOLO_FALLBACK_URLS = process.env.YOLO_SERVICE_URL
+  ? [YOLO_SERVICE_URL]
+  : Array.from(new Set([YOLO_SERVICE_URL, 'http://host.docker.internal:5050', 'http://127.0.0.1:5050']));
+const YOLO_TIMEOUT_MS = parseInt(process.env.YOLO_TIMEOUT_MS || '20000', 10);
 
 // Pastikan folder uploads tersedia
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
@@ -216,10 +221,17 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (req, file, cb) => {
-  if (file.mimetype.startsWith('image/')) {
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  const isImageExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext);
+  if (
+    (file.mimetype && file.mimetype.startsWith('image/')) ||
+    (file.mimetype === 'application/octet-stream' && isImageExt)
+  ) {
     cb(null, true);
   } else {
-    cb(new Error('Hanya file gambar (JPEG/PNG) yang diperbolehkan!'), false);
+    const err = new Error('Hanya file gambar (JPEG/PNG) yang diperbolehkan!');
+    err.statusCode = 400;
+    cb(err, false);
   }
 };
 
@@ -228,6 +240,12 @@ const MAX_PATROL_REPORTS_PER_HOUR = parseInt(process.env.MAX_PATROL_REPORTS_PER_
 
 const upload = multer({
   storage: storage,
+  fileFilter: fileFilter,
+  limits: { fileSize: MAX_IMAGE_BYTES },
+});
+
+const analyzeUpload = multer({
+  storage: multer.memoryStorage(),
   fileFilter: fileFilter,
   limits: { fileSize: MAX_IMAGE_BYTES },
 });
@@ -422,6 +440,131 @@ function generateShortCode() {
   return result;
 }
 
+/**
+ * Panggil layanan YOLO NCNN Home Server dengan fallback host otomatis bila YOLO_SERVICE_URL tidak di-override.
+ */
+async function fetchYoloService(endpointPath, init = {}, timeoutMs = YOLO_TIMEOUT_MS) {
+  let lastError = null;
+  for (const baseUrl of YOLO_FALLBACK_URLS) {
+    try {
+      const resp = await fetch(`${baseUrl}${endpointPath}`, {
+        ...init,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      return { resp, baseUrl };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error('Layanan YOLO tidak dapat dihubungi');
+}
+
+function decodeBase64ImageBuffer(base64Input) {
+  if (!base64Input || typeof base64Input !== 'string') {
+    return null;
+  }
+  let rawData = base64Input.trim();
+  const dataUriMatch = rawData.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([\s\S]+)$/i);
+  if (dataUriMatch) {
+    rawData = dataUriMatch[2].trim();
+  }
+  rawData = rawData.replace(/\s+/g, '');
+  if (!rawData) return null;
+  const buffer = Buffer.from(rawData, 'base64');
+  if (!buffer || buffer.length === 0) {
+    const err = new Error('Data Base64 gambar kosong atau tidak valid.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (buffer.length > MAX_IMAGE_BYTES) {
+    const err = new Error('Ukuran gambar Base64 melebihi batas maksimal 15MB.');
+    err.statusCode = 400;
+    throw err;
+  }
+  return buffer;
+}
+
+/**
+ * Jalankan inferensi YOLO pada buffer gambar mentah tanpa menulis file ke uploads/.
+ */
+async function analyzeImageBufferWithYolo(buffer, { annotate = true, conf } = {}) {
+  if (!buffer || buffer.length === 0) return null;
+
+  try {
+    const payload = {
+      image_base64: buffer.toString('base64'),
+      annotate: Boolean(annotate),
+    };
+    if (conf !== undefined && conf !== null && !Number.isNaN(Number(conf))) {
+      payload.conf = Number(conf);
+    }
+
+    const { resp, baseUrl } = await fetchYoloService('/detect-base64', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (!resp.ok) {
+      console.warn(`[YOLO] Service (${baseUrl}) merespons HTTP ${resp.status}`);
+      return null;
+    }
+
+    const result = await resp.json();
+    if (!result || !result.success) return null;
+
+    return {
+      detected: Boolean(result.detected),
+      detection_count: result.detection_count || 0,
+      severity: result.severity || null,
+      description: result.description || '',
+      detections: Array.isArray(result.detections) ? result.detections : [],
+      inference_ms: result.inference_ms || null,
+      model: result.model || 'best_ncnn_model',
+      annotated_base64: result.annotated_base64 || null,
+    };
+  } catch (err) {
+    console.warn(`[YOLO] Gagal memanggil layanan inferensi (${YOLO_SERVICE_URL}): ${err.message}`);
+    return null;
+  }
+}
+
+/**
+ * Jalankan inferensi YOLO untuk file foto laporan yang tersimpan di uploads/,
+ * dan timpa file dengan versi ber-bounding box jika kerusakan terdeteksi.
+ */
+async function analyzePhotoWithYolo(filename) {
+  if (!filename) return null;
+  const fullPath = path.join(UPLOADS_DIR, filename);
+  if (!fs.existsSync(fullPath)) return null;
+
+  try {
+    const buffer = fs.readFileSync(fullPath);
+    const result = await analyzeImageBufferWithYolo(buffer, { annotate: true });
+    if (!result) return null;
+
+    if (result.detected && result.annotated_base64) {
+      const annotatedBuf = Buffer.from(result.annotated_base64, 'base64');
+      if (annotatedBuf.length > 0) {
+        fs.writeFileSync(fullPath, annotatedBuf);
+      }
+    }
+
+    return {
+      detected: result.detected,
+      detection_count: result.detection_count,
+      severity: result.severity,
+      description: result.description,
+      detections: result.detections,
+      inference_ms: result.inference_ms,
+      model: result.model,
+    };
+  } catch (err) {
+    console.warn(`[YOLO] Gagal memproses foto ${filename}: ${err.message}`);
+    return null;
+  }
+}
+
 // --------------------------------------------------------------------
 // API ROUTES
 // --------------------------------------------------------------------
@@ -430,7 +573,26 @@ function generateShortCode() {
  * 1. Health Check Endpoint
  * Digunakan untuk tombol "Tes Koneksi" di Modal Konfigurasi Mobile & Web Dashboard
  */
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
+  let yoloStatus = { connected: false, url: YOLO_SERVICE_URL };
+  try {
+    const { resp, baseUrl } = await fetchYoloService('/health', { method: 'GET' }, 2000);
+    if (resp.ok) {
+      const yJson = await resp.json();
+      yoloStatus = {
+        connected: Boolean(yJson.ok),
+        url: baseUrl,
+        service: yJson.service,
+        model_dir: yJson.model_dir,
+        imgsz: yJson.imgsz,
+        confidence: yJson.confidence,
+        classes: yJson.classes,
+      };
+    }
+  } catch (_e) {
+    // Abaikan jika YOLO service sedang offline
+  }
+
   res.json({
     status: 'ok',
     app: 'CekJalan Real-time Road Damage Monitoring Backend',
@@ -446,9 +608,74 @@ app.get('/api/health', (req, res) => {
         ? (hasPostGis ? 'PostgreSQL/PostGIS' : 'PostgreSQL (Haversine Spatial)')
         : 'Standalone In-Memory Geofencing',
     },
+    yolo: yoloStatus,
     version: '1.0.0',
   });
 });
+
+/**
+ * 1b. POST /api/analyze (alias POST /api/detect)
+ * Memproses foto jalan langsung di Home Server (model NCNN YOLO) tanpa membuat laporan,
+ * digunakan oleh aplikasi mobile tepat setelah mengambil foto maupun oleh klien eksternal.
+ */
+async function handleAnalyzePhoto(req, res) {
+  try {
+    const uploadedFile =
+      (req.files && ((req.files.photo && req.files.photo[0]) || (req.files.file && req.files.file[0]))) ||
+      req.file ||
+      null;
+
+    let imageBuffer = null;
+    if (uploadedFile && uploadedFile.buffer) {
+      imageBuffer = uploadedFile.buffer;
+    } else {
+      const base64Payload = req.body && (req.body.image_base64 || req.body.photo_base64);
+      if (base64Payload) {
+        imageBuffer = decodeBase64ImageBuffer(base64Payload);
+      }
+    }
+
+    if (!imageBuffer || imageBuffer.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Foto wajib dikirim via field multipart "photo"/"file" atau JSON "image_base64".',
+      });
+    }
+
+    const annotateRaw = req.body ? req.body.annotate : undefined;
+    const annotate = annotateRaw === undefined ? true : String(annotateRaw).toLowerCase() !== 'false';
+    const confRaw = req.body ? req.body.conf : undefined;
+    const conf = confRaw !== undefined && confRaw !== '' ? parseFloat(confRaw) : undefined;
+
+    const result = await analyzeImageBufferWithYolo(imageBuffer, { annotate, conf });
+    if (!result) {
+      return res.status(503).json({
+        success: false,
+        message: 'Layanan AI YOLO di Home Server sedang tidak tersedia atau timeout.',
+      });
+    }
+
+    return res.json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    console.error('Error saat analisis foto AI:', error);
+    const statusCode = error.statusCode || 500;
+    return res.status(statusCode).json({
+      success: false,
+      message: statusCode === 400 ? error.message : 'Gagal menganalisis foto di server.',
+      error: error.message,
+    });
+  }
+}
+
+const analyzeUploadMiddleware = analyzeUpload.fields([
+  { name: 'photo', maxCount: 1 },
+  { name: 'file', maxCount: 1 },
+]);
+app.post('/api/analyze', analyzeUploadMiddleware, handleAnalyzePhoto);
+app.post('/api/detect', analyzeUploadMiddleware, handleAnalyzePhoto);
 
 /**
  * 2. POST /api/reports - Buat atau Gabungkan Laporan Jalan Rusak
@@ -468,6 +695,8 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
       photo_base64,
       image_base64,
       stream_url,
+      severity_override,
+      skip_yolo,
     } = req.body;
 
     if (typeof stream_url === 'string' && /^https?:\/\//i.test(stream_url)) {
@@ -514,21 +743,47 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
 
     // Tentukan URL foto (prioritaskan multipart req.file, lalu photo_base64 / image_base64)
     let photoUrl = '';
+    let savedFilename = null;
     if (req.file) {
-      photoUrl = buildPhotoUrl(req, req.file.filename);
+      savedFilename = req.file.filename;
+      photoUrl = buildPhotoUrl(req, savedFilename);
     } else {
       const base64Payload = photo_base64 || image_base64;
       if (base64Payload) {
         savedBase64Filename = saveBase64Image(base64Payload);
         if (savedBase64Filename) {
-          photoUrl = buildPhotoUrl(req, savedBase64Filename);
+          savedFilename = savedBase64Filename;
+          photoUrl = buildPhotoUrl(req, savedFilename);
         }
       }
     }
 
+    // Jalankan inferensi AI YOLO di Home Server untuk foto unggahan aplikasi mobile/warga
+    let aiDetection = null;
+    let effectiveSeverity = severity;
+    let effectiveDescription = String(description || '').trim();
+    const isSeverityOverridden = String(severity_override || '').toLowerCase() === 'true';
+    const shouldSkipYolo = String(skip_yolo || '').toLowerCase() === 'true';
+
+    if (savedFilename && !shouldSkipYolo && !isPatrolDevice(device_id, req.body)) {
+      aiDetection = await analyzePhotoWithYolo(savedFilename);
+      if (aiDetection && aiDetection.detected) {
+        if (!isSeverityOverridden && aiDetection.severity) {
+          effectiveSeverity = aiDetection.severity;
+        }
+        if (aiDetection.description && !effectiveDescription.includes('Deteksi otomatis AI YOLO')) {
+          effectiveDescription = effectiveDescription
+            ? `${effectiveDescription} | ${aiDetection.description}`
+            : aiDetection.description;
+        }
+      } else if (aiDetection && !aiDetection.detected && !effectiveDescription) {
+        effectiveDescription = aiDetection.description;
+      }
+    }
+
     const resolvedAddress = await resolveAddress(lat, lon, address);
-    const normalizedSeverity = ['ringan', 'sedang', 'berat'].includes(String(severity).toLowerCase())
-      ? String(severity).toLowerCase()
+    const normalizedSeverity = ['ringan', 'sedang', 'berat'].includes(String(effectiveSeverity).toLowerCase())
+      ? String(effectiveSeverity).toLowerCase()
       : 'sedang';
 
     // B. Logika Spasial Deteksi Duplikat (Radius 10 Meter)
@@ -607,6 +862,7 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
           success: true,
           is_duplicate: true,
           message: `Laporan serupa terdeteksi dalam radius ${Math.round(existing.distance_meters)}m. Dukungan Anda ditambahkan ke ${existing.short_code}!`,
+          ai_detection: aiDetection,
           data: updatedReport,
         });
       }
@@ -620,13 +876,13 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
             `INSERT INTO reports (id, short_code, device_id, latitude, longitude, geom, address, severity, description, photo_url, status, report_count, created_at, updated_at)
              VALUES ($1, $2, $3, $4, $5, ST_SetSRID(ST_MakePoint($5, $4), 4326), $6, $7, $8, $9, 'menunggu', 1, NOW(), NOW())
              RETURNING *;`,
-            [reportId, shortCode, device_id, lat, lon, resolvedAddress, normalizedSeverity, description, photoUrl]
+            [reportId, shortCode, device_id, lat, lon, resolvedAddress, normalizedSeverity, effectiveDescription, photoUrl]
           )
         : await pool.query(
             `INSERT INTO reports (id, short_code, device_id, latitude, longitude, address, severity, description, photo_url, status, report_count, created_at, updated_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'menunggu', 1, NOW(), NOW())
              RETURNING *;`,
-            [reportId, shortCode, device_id, lat, lon, resolvedAddress, normalizedSeverity, description, photoUrl]
+            [reportId, shortCode, device_id, lat, lon, resolvedAddress, normalizedSeverity, effectiveDescription, photoUrl]
           );
       const newReport = insertRes.rows[0];
 
@@ -659,6 +915,7 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
         success: true,
         is_duplicate: false,
         message: 'Laporan kerusakan jalan baru berhasil dibuat!',
+        ai_detection: aiDetection,
         data: newReport,
       });
     } else {
@@ -702,6 +959,7 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
           success: true,
           is_duplicate: true,
           message: `Laporan serupa terdeteksi dalam radius ${Math.round(minDistance)}m. Dukungan Anda ditambahkan ke ${duplicateReport.short_code}!`,
+          ai_detection: aiDetection,
           data: duplicateReport,
         });
       }
@@ -716,7 +974,7 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
         longitude: lon,
         address: resolvedAddress,
         severity: normalizedSeverity,
-        description: description,
+        description: effectiveDescription,
         photo_url: photoUrl,
         status: 'menunggu',
         report_count: 1,
@@ -747,6 +1005,7 @@ app.post('/api/reports', upload.single('photo'), async (req, res) => {
         success: true,
         is_duplicate: false,
         message: 'Laporan kerusakan jalan baru berhasil dibuat!',
+        ai_detection: aiDetection,
         data: newReport,
       });
     }

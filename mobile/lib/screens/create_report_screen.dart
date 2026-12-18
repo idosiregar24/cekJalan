@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
@@ -32,6 +34,15 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
   String _severity = 'sedang'; // 'ringan', 'sedang', 'berat'
   bool _isSubmitting = false;
 
+  // State Pemrosesan AI di Server setelah Foto Diambil
+  bool _isAnalyzingPhoto = false;
+  Map<String, dynamic>? _aiAnalysis;
+  Uint8List? _annotatedImageBytes;
+  bool _showAnnotatedPreview = true;
+  String? _aiErrorMessage;
+  bool _userOverrodeSeverity = false;
+  int _analysisRequestId = 0;
+
   late final String _reportId;
   late final String _shortCode;
 
@@ -42,7 +53,9 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
     _shortCode = DeviceService.generateShortCode();
 
     if (widget.initialImagePath != null) {
-      _imageFile = File(widget.initialImagePath!);
+      final initialFile = File(widget.initialImagePath!);
+      _imageFile = initialFile;
+      _analyzePhotoOnServer(initialFile);
     } else {
       _capturePhotoFromCamera();
     }
@@ -68,9 +81,15 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
 
       if (photo != null) {
         if (!mounted) return;
+        final capturedFile = File(photo.path);
         setState(() {
-          _imageFile = File(photo.path);
+          _imageFile = capturedFile;
+          _aiAnalysis = null;
+          _annotatedImageBytes = null;
+          _aiErrorMessage = null;
+          _userOverrodeSeverity = false;
         });
+        _analyzePhotoOnServer(capturedFile);
       } else if (_imageFile == null) {
         if (mounted) Navigator.of(context).pop();
       }
@@ -83,6 +102,52 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
           ),
         );
       }
+    }
+  }
+
+  /// Kirim foto ke API Home Server (/api/analyze) tepat setelah diambil untuk deteksi & klasifikasi AI
+  Future<void> _analyzePhotoOnServer(File photoFile) async {
+    final reqId = ++_analysisRequestId;
+    if (mounted) {
+      setState(() {
+        _isAnalyzingPhoto = true;
+        _aiErrorMessage = null;
+      });
+    }
+
+    final result = await ApiService().analyzePhoto(photoFile, annotate: true);
+    if (!mounted || reqId != _analysisRequestId) return;
+
+    if (result['success'] == true) {
+      Uint8List? annotatedBytes;
+      final rawAnnotated = result['annotated_base64']?.toString();
+      if (rawAnnotated != null && rawAnnotated.isNotEmpty) {
+        try {
+          annotatedBytes = base64Decode(rawAnnotated);
+        } catch (_) {}
+      }
+
+      final detected = result['detected'] == true;
+      final aiSeverity = result['severity']?.toString().toLowerCase();
+      final validSeverity = aiSeverity != null && const ['ringan', 'sedang', 'berat'].contains(aiSeverity);
+
+      setState(() {
+        _isAnalyzingPhoto = false;
+        _aiAnalysis = result;
+        _annotatedImageBytes = annotatedBytes;
+        _showAnnotatedPreview = annotatedBytes != null;
+        _aiErrorMessage = null;
+        if (detected && validSeverity && !_userOverrodeSeverity) {
+          _severity = aiSeverity;
+        }
+      });
+    } else {
+      setState(() {
+        _isAnalyzingPhoto = false;
+        _aiAnalysis = null;
+        _annotatedImageBytes = null;
+        _aiErrorMessage = result['message']?.toString() ?? 'Server AI tidak dapat dihubungi.';
+      });
     }
   }
 
@@ -147,6 +212,16 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
       return;
     }
 
+    if (_isAnalyzingPhoto) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sedang memproses foto di server AI, tunggu sebentar...'),
+          backgroundColor: AppTheme.accentBlue,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isSubmitting = true);
 
     final deviceId = await DeviceService.getDeviceId();
@@ -164,6 +239,7 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
       address: _addressText,
       clientReportId: _reportId,
       photoFile: _imageFile,
+      severityOverridden: _userOverrodeSeverity,
     );
 
     if (!mounted) return;
@@ -316,14 +392,84 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
                     borderRadius: BorderRadius.circular(16),
                     child: AspectRatio(
                       aspectRatio: 16 / 10,
-                      child: _imageFile != null
-                          ? Image.file(_imageFile!, fit: BoxFit.cover)
-                          : Container(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (_annotatedImageBytes != null && _showAnnotatedPreview)
+                            Image.memory(_annotatedImageBytes!, fit: BoxFit.cover)
+                          else if (_imageFile != null)
+                            Image.file(_imageFile!, fit: BoxFit.cover)
+                          else
+                            Container(
                               color: Colors.white,
                               child: const Center(
                                 child: Icon(Icons.camera_alt_rounded, size: 40, color: AppTheme.accentPink),
                               ),
                             ),
+                          if (_annotatedImageBytes != null && !_isAnalyzingPhoto)
+                            Positioned(
+                              top: 10,
+                              right: 10,
+                              child: GestureDetector(
+                                onTap: () => setState(() => _showAnnotatedPreview = !_showAnnotatedPreview),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.darkPill.withValues(alpha: 0.82),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        _showAnnotatedPreview ? Icons.auto_awesome_rounded : Icons.image_outlined,
+                                        color: Colors.white,
+                                        size: 13,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        _showAnnotatedPreview ? 'Hasil AI' : 'Foto Asli',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (_isAnalyzingPhoto)
+                            Container(
+                              color: Colors.black.withValues(alpha: 0.48),
+                              child: const Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                      width: 28,
+                                      height: 28,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 3,
+                                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                                      ),
+                                    ),
+                                    SizedBox(height: 10),
+                                    Text(
+                                      'Memproses foto di server AI...',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -355,7 +501,13 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
+
+            // Status Hasil Analisis AI Server
+            if (_imageFile != null) ...[
+              _buildAiAnalysisCard(),
+              const SizedBox(height: 18),
+            ],
 
             // Lokasi GPS Otomatis
             const Text(
@@ -413,9 +565,30 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
             const SizedBox(height: 18),
 
             // Pilihan Tingkat Kerusakan (Pastel Chips)
-            const Text(
-              'Tingkat Kerusakan',
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Tingkat Kerusakan',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                ),
+                if (_aiAnalysis?['detected'] == true)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: _userOverrodeSeverity ? AppTheme.pastelAmber : AppTheme.pastelBlue,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _userOverrodeSeverity ? 'Diubah Manual' : 'Ditentukan AI Server',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: _userOverrodeSeverity ? AppTheme.accentAmber : AppTheme.accentBlue,
+                      ),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 8),
             Row(
@@ -447,9 +620,9 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
 
             // Komponen Interaktif: "Geser untuk Kirim Laporan" (Slide to Submit Button)
             SlideToSubmitButton(
-              isLoading: _isSubmitting,
+              isLoading: _isSubmitting || _isAnalyzingPhoto,
               onSubmit: _handleSubmitReport,
-              label: 'Geser untuk Kirim Laporan',
+              label: _isAnalyzingPhoto ? 'Memproses AI di server...' : 'Geser untuk Kirim Laporan',
             ),
             const SizedBox(height: 30),
           ],
@@ -459,12 +632,189 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
     );
   }
 
+  Widget _buildAiAnalysisCard() {
+    if (_isAnalyzingPhoto) {
+      return PastelCard(
+        colorType: PastelColorType.blue,
+        padding: const EdgeInsets.all(14),
+        child: const Row(
+          children: [
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2.2, color: AppTheme.accentBlue),
+            ),
+            SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Analisis AI Home Server Berjalan',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppTheme.accentBlue),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Mendeteksi lubang & kondisi jalan dengan model YOLO server...',
+                    style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_aiErrorMessage != null) {
+      return PastelCard(
+        colorType: PastelColorType.amber,
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            const Icon(Icons.cloud_off_rounded, color: AppTheme.accentAmber, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Analisis AI Server Tertunda',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppTheme.accentAmber),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$_aiErrorMessage Laporan tetap dapat dikirim — server akan memproses ulang saat terhubung.',
+                    style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, height: 1.35),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: _imageFile != null ? () => _analyzePhotoOnServer(_imageFile!) : null,
+              child: const Text('Coba Lagi', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final analysis = _aiAnalysis;
+    if (analysis == null) return const SizedBox.shrink();
+
+    final detected = analysis['detected'] == true;
+    final count = (analysis['detection_count'] as num?)?.toInt() ?? 0;
+    final inferenceMs = (analysis['inference_ms'] as num?)?.toDouble();
+    final detections = analysis['detections'] is List ? analysis['detections'] as List : const [];
+    final description = analysis['description']?.toString() ?? '';
+
+    final colorType = detected ? PastelColorType.blue : PastelColorType.white;
+    final accent = detected ? AppTheme.accentBlue : AppTheme.textSecondary;
+
+    return PastelCard(
+      colorType: colorType,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                detected ? Icons.smart_toy_rounded : Icons.search_off_rounded,
+                color: accent,
+                size: 19,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  detected
+                      ? 'AI Server Mendeteksi $count Kerusakan'
+                      : 'Tidak Terdeteksi Kerusakan Dominan',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: accent),
+                ),
+              ),
+              if (inferenceMs != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '${inferenceMs.round()} ms',
+                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                  ),
+                ),
+            ],
+          ),
+          if (description.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              description,
+              style: const TextStyle(fontSize: 12, color: AppTheme.textPrimary, height: 1.35),
+            ),
+          ],
+          if (detected && detections.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: detections.take(4).map((raw) {
+                final item = raw is Map ? raw : const {};
+                final label = item['label']?.toString() ?? item['class_name']?.toString() ?? 'Objek';
+                final conf = ((item['confidence'] as num?)?.toDouble() ?? 0.0) * 100;
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '$label • ${conf.round()}%',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                  ),
+                );
+              }).toList(),
+            ),
+          ] else ...[
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Pilih tingkat kerusakan secara manual di bawah.',
+                    style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _imageFile != null ? () => _analyzePhotoOnServer(_imageFile!) : null,
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('Analisis Ulang', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildSeverityChip(String key, String label, Color bgColor, Color accentColor) {
     final isSelected = _severity == key;
 
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() => _severity = key),
+        onTap: () => setState(() {
+          _severity = key;
+          if (_aiAnalysis?['detected'] == true) {
+            _userOverrodeSeverity = true;
+          }
+        }),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.symmetric(vertical: 14),

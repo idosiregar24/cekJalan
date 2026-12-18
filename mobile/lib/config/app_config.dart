@@ -132,9 +132,12 @@ class AppConfig extends ChangeNotifier {
         final body = jsonDecode(response.body);
         final dbConnected = body is Map && body['database'] is Map && body['database']['connected'] == true;
         final mqttConnected = body is Map && body['mqtt'] is Map && body['mqtt']['connected'] == true;
+        final yoloConnected = body is Map && body['yolo'] is Map && body['yolo']['connected'] == true;
         return {
           'success': true,
-          'message': 'Terhubung! MQTT: ${mqttConnected ? "Aktif" : "Mati"} • DB: ${dbConnected ? "PostgreSQL" : "In-Memory"}',
+          'yolo_connected': yoloConnected,
+          'message':
+              'Terhubung! MQTT: ${mqttConnected ? "Aktif" : "Mati"} • DB: ${dbConnected ? "PostgreSQL" : "In-Memory"} • AI YOLO: ${yoloConnected ? "Aktif" : "Mati"}',
           'data': body,
         };
       } else {

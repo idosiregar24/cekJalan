@@ -36,6 +36,8 @@ services:
     volumes:
       - ./backend/uploads:/app/uploads
       - ./release:/app/release:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - db
     networks:
