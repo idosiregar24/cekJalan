@@ -13,6 +13,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
+const crypto = require('crypto');
 const mqtt = require('mqtt');
 const { Pool } = require('pg');
 const { v4: uuidv4, v7: uuidv7 } = require('uuid');
@@ -32,6 +33,173 @@ const YOLO_FALLBACK_URLS = process.env.YOLO_SERVICE_URL
   ? [YOLO_SERVICE_URL]
   : Array.from(new Set([YOLO_SERVICE_URL, 'http://host.docker.internal:5050', 'http://127.0.0.1:5050']));
 const YOLO_TIMEOUT_MS = parseInt(process.env.YOLO_TIMEOUT_MS || '20000', 10);
+
+// Konfigurasi Autentikasi Dashboard Web
+const DASHBOARD_ADMIN_EMAIL = (process.env.DASHBOARD_ADMIN_EMAIL || 'cekjalan@gmail.com').trim().toLowerCase();
+const DASHBOARD_ADMIN_PASSWORD = process.env.DASHBOARD_ADMIN_PASSWORD || 'Asdfg123@#';
+const DASHBOARD_ADMIN_NAME = process.env.DASHBOARD_ADMIN_NAME || 'Admin CekJalan';
+const AUTH_JWT_SECRET =
+  process.env.AUTH_JWT_SECRET || 'cekjalan-dashboard-secret-key-change-in-production';
+const AUTH_TOKEN_TTL_HOURS = parseInt(process.env.AUTH_TOKEN_TTL_HOURS || '24', 10);
+const AUTH_REMEMBER_TTL_HOURS = parseInt(process.env.AUTH_REMEMBER_TTL_HOURS || '168', 10); // 7 hari
+const LOGIN_MAX_ATTEMPTS = parseInt(process.env.LOGIN_MAX_ATTEMPTS || '15', 10);
+const LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15 menit
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  const parts = storedHash.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, originalHex] = parts;
+  const derived = crypto.scryptSync(String(password), salt, 64);
+  const originalBuf = Buffer.from(originalHex, 'hex');
+  if (derived.length !== originalBuf.length) return false;
+  return crypto.timingSafeEqual(derived, originalBuf);
+}
+
+function base64UrlEncode(input) {
+  const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8');
+  return buf.toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+
+function base64UrlDecode(str) {
+  const normalized = String(str).replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (normalized.length % 4)) % 4;
+  return Buffer.from(normalized + '='.repeat(padLen), 'base64').toString('utf8');
+}
+
+const revokedTokens = new Map(); // jti -> expMs
+
+function pruneRevokedTokens() {
+  const now = Date.now();
+  for (const [jti, expMs] of revokedTokens.entries()) {
+    if (expMs <= now) {
+      revokedTokens.delete(jti);
+    }
+  }
+}
+
+function signAuthToken(user, rememberMe = false) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ttlHours = rememberMe ? AUTH_REMEMBER_TTL_HOURS : AUTH_TOKEN_TTL_HOURS;
+  const expSec = nowSec + ttlHours * 3600;
+  const jti = uuidv4();
+
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload = base64UrlEncode(
+    JSON.stringify({
+      sub: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      iat: nowSec,
+      exp: expSec,
+      jti,
+    })
+  );
+  const signingInput = `${header}.${payload}`;
+  const signature = base64UrlEncode(
+    crypto.createHmac('sha256', AUTH_JWT_SECRET).update(signingInput).digest()
+  );
+
+  return {
+    token: `${signingInput}.${signature}`,
+    expiresAt: new Date(expSec * 1000).toISOString(),
+  };
+}
+
+function verifyAuthToken(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  const [headerB64, payloadB64, sigB64] = parts;
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const expectedSig = base64UrlEncode(
+    crypto.createHmac('sha256', AUTH_JWT_SECRET).update(signingInput).digest()
+  );
+
+  const sigBuf = Buffer.from(sigB64);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(base64UrlDecode(payloadB64));
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!payload.exp || payload.exp <= nowSec) {
+      return null;
+    }
+    if (payload.jti && revokedTokens.has(payload.jti)) {
+      return null;
+    }
+    return payload;
+  } catch (_err) {
+    return null;
+  }
+}
+
+function extractBearerToken(req) {
+  const authHeader = req.headers.authorization || '';
+  if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return null;
+}
+
+const loginAttemptsByIp = new Map();
+
+function getClientIp(req) {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function isLoginRateLimited(ip) {
+  const now = Date.now();
+  const attempts = (loginAttemptsByIp.get(ip) || []).filter((ts) => now - ts < LOGIN_WINDOW_MS);
+  loginAttemptsByIp.set(ip, attempts);
+  return attempts.length >= LOGIN_MAX_ATTEMPTS;
+}
+
+function recordFailedLogin(ip) {
+  const now = Date.now();
+  const attempts = (loginAttemptsByIp.get(ip) || []).filter((ts) => now - ts < LOGIN_WINDOW_MS);
+  attempts.push(now);
+  loginAttemptsByIp.set(ip, attempts);
+}
+
+function clearLoginFailures(ip) {
+  loginAttemptsByIp.delete(ip);
+}
+
+function requireDashboardAuth(req, res, next) {
+  const token = extractBearerToken(req);
+  const payload = verifyAuthToken(token);
+  if (!payload) {
+    return res.status(401).json({
+      success: false,
+      message: 'Sesi tidak valid atau telah berakhir. Silakan login kembali.',
+    });
+  }
+  req.user = {
+    id: payload.sub,
+    email: payload.email,
+    name: payload.name,
+    role: payload.role,
+    jti: payload.jti,
+    exp: payload.exp,
+  };
+  return next();
+}
 
 // Pastikan folder uploads tersedia
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
@@ -120,6 +288,54 @@ let pool = null;
 let isDbConnected = false;
 let hasPostGis = false;
 const inMemoryReports = []; // Fallback in-memory jika PostgreSQL tidak aktif
+const inMemoryUsers = [
+  {
+    id: 'admin-default-1',
+    email: DASHBOARD_ADMIN_EMAIL,
+    password_hash: hashPassword(DASHBOARD_ADMIN_PASSWORD),
+    name: DASHBOARD_ADMIN_NAME,
+    role: 'admin',
+    created_at: new Date().toISOString(),
+  },
+];
+
+async function ensureDashboardUsersTable() {
+  if (!pool) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS dashboard_users (
+      id VARCHAR(64) PRIMARY KEY,
+      email VARCHAR(255) NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      name VARCHAR(120) NOT NULL DEFAULT 'Admin CekJalan',
+      role VARCHAR(32) NOT NULL DEFAULT 'admin',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(
+    `INSERT INTO dashboard_users (id, email, password_hash, name, role)
+     VALUES ($1, $2, $3, $4, 'admin')
+     ON CONFLICT (email) DO NOTHING`,
+    ['admin-default-1', DASHBOARD_ADMIN_EMAIL, hashPassword(DASHBOARD_ADMIN_PASSWORD), DASHBOARD_ADMIN_NAME]
+  );
+  console.log(`[AUTH] Akun admin dashboard siap (${DASHBOARD_ADMIN_EMAIL})`);
+}
+
+async function findDashboardUserByEmail(email) {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (!normalizedEmail) return null;
+
+  if (isDbConnected && pool) {
+    const result = await pool.query(
+      'SELECT id, email, password_hash, name, role, created_at FROM dashboard_users WHERE LOWER(email) = $1 LIMIT 1',
+      [normalizedEmail]
+    );
+    if (result.rows.length > 0) {
+      return result.rows[0];
+    }
+  }
+  return inMemoryUsers.find((u) => u.email.toLowerCase() === normalizedEmail) || null;
+}
 
 async function initDatabase() {
   if (!process.env.DATABASE_URL) return;
@@ -164,6 +380,7 @@ async function initDatabase() {
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
       `);
+      await ensureDashboardUsersTable();
     } catch (_postgisErr) {
       hasPostGis = false;
       console.log('[DATABASE] Terhubung ke PostgreSQL (mode Haversine tanpa ekstensi PostGIS).');
@@ -195,6 +412,7 @@ async function initDatabase() {
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
       `);
+      await ensureDashboardUsersTable();
     }
   } catch (err) {
     console.warn(`[DATABASE] Tidak dapat terhubung ke PostgreSQL: ${err.message}`);
@@ -564,6 +782,98 @@ async function analyzePhotoWithYolo(filename) {
     return null;
   }
 }
+
+// --------------------------------------------------------------------
+// API ROUTES - AUTENTIKASI DASHBOARD WEB
+// --------------------------------------------------------------------
+
+/**
+ * POST /api/auth/login - Autentikasi Operator / Admin Dashboard Web
+ */
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const clientIp = getClientIp(req);
+    if (isLoginRateLimited(clientIp)) {
+      return res.status(429).json({
+        success: false,
+        message: 'Terlalu banyak percobaan login gagal. Silakan coba lagi dalam 15 menit.',
+      });
+    }
+
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const rememberMe = Boolean(req.body?.rememberMe);
+
+    if (!email || !password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email dan kata sandi wajib diisi.',
+      });
+    }
+
+    const user = await findDashboardUserByEmail(email);
+    if (!user || !verifyPassword(password, user.password_hash)) {
+      recordFailedLogin(clientIp);
+      return res.status(401).json({
+        success: false,
+        message: 'Email atau kata sandi salah.',
+      });
+    }
+
+    clearLoginFailures(clientIp);
+    const { token, expiresAt } = signAuthToken(user, rememberMe);
+
+    return res.json({
+      success: true,
+      message: 'Login berhasil.',
+      token,
+      expiresAt,
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+      },
+    });
+  } catch (error) {
+    console.error('[AUTH] Error saat login:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Terjadi kesalahan pada server saat memproses login.',
+    });
+  }
+});
+
+/**
+ * GET /api/auth/me - Verifikasi Sesi Token Dashboard Web
+ */
+app.get('/api/auth/me', requireDashboardAuth, (req, res) => {
+  return res.json({
+    success: true,
+    user: {
+      id: req.user.id,
+      email: req.user.email,
+      name: req.user.name,
+      role: req.user.role,
+    },
+  });
+});
+
+/**
+ * POST /api/auth/logout - Akhiri Sesi & Cabut Token
+ */
+app.post('/api/auth/logout', (req, res) => {
+  pruneRevokedTokens();
+  const token = extractBearerToken(req);
+  const payload = verifyAuthToken(token);
+  if (payload && payload.jti && payload.exp) {
+    revokedTokens.set(payload.jti, payload.exp * 1000);
+  }
+  return res.json({
+    success: true,
+    message: 'Berhasil keluar dari sesi dashboard.',
+  });
+});
 
 // --------------------------------------------------------------------
 // API ROUTES
@@ -1126,7 +1436,7 @@ app.get('/api/reports/:id', async (req, res) => {
  * 5. PATCH /api/reports/:id/status - Update Status Laporan (Admin / Petugas)
  * Status: 'menunggu' -> 'diproses' -> 'selesai'
  */
-app.patch('/api/reports/:id/status', async (req, res) => {
+app.patch('/api/reports/:id/status', requireDashboardAuth, async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
@@ -1386,5 +1696,6 @@ app.listen(PORT, HOST, () => {
   console.log(`📍 Endpoint Unggah & Lapor: POST /api/reports`);
   console.log(`🌐 Endpoint Daftar Laporan: GET /api/reports`);
   console.log(`🩺 Endpoint Cek Koneksi:   GET /api/health`);
+  console.log(`🔐 Endpoint Auth Login:    POST /api/auth/login (${DASHBOARD_ADMIN_EMAIL})`);
   console.log(`====================================================`);
 });

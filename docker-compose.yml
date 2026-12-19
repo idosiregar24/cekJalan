@@ -33,6 +33,13 @@ services:
       - DATABASE_URL=postgres://postgres:postgres@db:5432/cekjalan_db
       - SPATIAL_DEDUP_RADIUS_METERS=10.0
       - MAX_REPORTS_PER_HOUR=5
+      # Autentikasi Dashboard Web
+      - DASHBOARD_ADMIN_EMAIL=${DASHBOARD_ADMIN_EMAIL:-cekjalan@gmail.com}
+      - DASHBOARD_ADMIN_PASSWORD=${DASHBOARD_ADMIN_PASSWORD:-Asdfg123@#}
+      - DASHBOARD_ADMIN_NAME=${DASHBOARD_ADMIN_NAME:-Admin CekJalan}
+      - AUTH_JWT_SECRET=${AUTH_JWT_SECRET:-cekjalan-prod-jwt-secret-key-2026}
+      - AUTH_TOKEN_TTL_HOURS=${AUTH_TOKEN_TTL_HOURS:-24}
+      - AUTH_REMEMBER_TTL_HOURS=${AUTH_REMEMBER_TTL_HOURS:-168}
     volumes:
       - ./backend/uploads:/app/uploads
       - ./release:/app/release:ro

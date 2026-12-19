@@ -11,6 +11,7 @@ import {
   Settings,
   HelpCircle,
   ExternalLink,
+  LogOut,
   X,
 } from 'lucide-react';
 
@@ -21,6 +22,8 @@ export default function Sidebar({
   pendingReportsCount = 0,
   isOpenMobile = false,
   onCloseMobile,
+  authUser = null,
+  onLogout,
 }) {
   const navItems = [
     { id: 'dashboard', label: 'Ringkasan Utama', icon: LayoutGrid },
@@ -131,8 +134,47 @@ export default function Sidebar({
           </nav>
         </div>
 
-        {/* Bottom Documentation & Info */}
-        <div style={{ paddingTop: '16px', borderTop: '1px solid var(--border-subtle)' }}>
+        {/* Bottom Documentation & Account */}
+        <div style={{ paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
+          {authUser && (
+            <div className="sidebar-user-card">
+              <div className="sidebar-user-avatar">
+                {(authUser.name || authUser.email || 'AD')
+                  .split(/\s+/)
+                  .map((w) => w[0])
+                  .join('')
+                  .substring(0, 2)
+                  .toUpperCase()}
+              </div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: '700',
+                    color: '#111827',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {authUser.name || 'Admin CekJalan'}
+                </div>
+                <div
+                  style={{
+                    fontSize: '10.5px',
+                    color: '#6B7280',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                  title={authUser.email}
+                >
+                  {authUser.email}
+                </div>
+              </div>
+            </div>
+          )}
+
           <a
             href="/api/health"
             target="_blank"
@@ -152,6 +194,16 @@ export default function Sidebar({
             <HelpCircle size={15} color="#9CA3AF" />
             <span>Bantuan & Setup</span>
           </button>
+          {onLogout && (
+            <button
+              onClick={onLogout}
+              className="sidebar-nav-item sidebar-logout-btn"
+              style={{ fontSize: '12px', marginTop: '2px' }}
+            >
+              <LogOut size={15} />
+              <span>Keluar Sesi</span>
+            </button>
+          )}
         </div>
       </aside>
     </>

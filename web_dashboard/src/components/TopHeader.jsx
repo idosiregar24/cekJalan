@@ -13,6 +13,7 @@ import {
   Truck,
   Activity,
   FileText,
+  LogOut,
   Menu,
 } from 'lucide-react';
 
@@ -68,6 +69,8 @@ export default function TopHeader({
   onOpenSettings,
   stats = {},
   onToggleMobileSidebar,
+  authUser = null,
+  onLogout,
 }) {
   const [timeStr, setTimeStr] = useState('');
 
@@ -226,6 +229,18 @@ export default function TopHeader({
         >
           <Settings size={15} color="#4B5563" />
         </button>
+
+        {/* Logout Button */}
+        {onLogout && (
+          <button
+            onClick={onLogout}
+            className="header-icon-btn"
+            title={authUser?.email ? `Keluar (${authUser.email})` : 'Keluar Sesi'}
+            aria-label="Keluar Sesi"
+          >
+            <LogOut size={15} color="#BE123C" />
+          </button>
+        )}
       </div>
     </header>
   );

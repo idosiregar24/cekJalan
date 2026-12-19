@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import mqtt from 'mqtt';
+import { Loader2 } from 'lucide-react';
 import TopHeader from './components/TopHeader';
 import Sidebar from './components/Sidebar';
 import DashboardOverview from './components/DashboardOverview';
@@ -10,7 +11,9 @@ import MqttInspectorView from './components/MqttInspectorView';
 import LiveCameraView from './components/LiveCameraView';
 import SettingsView from './components/SettingsView';
 import ImageModal from './components/ImageModal';
+import LoginView from './components/LoginView';
 import { ConfigService } from './services/configService';
+import { AuthService } from './services/authService';
 import { audioAlert } from './services/audioAlertService';
 import './styles/dashboard.css';
 
@@ -91,6 +94,9 @@ const INITIAL_DEMO_REPORTS = [
 
 export default function App() {
   const [config, setConfig] = useState(ConfigService.load);
+  const [authStatus, setAuthStatus] = useState('checking'); // 'checking' | 'authenticated' | 'unauthenticated'
+  const [authUser, setAuthUser] = useState(null);
+  const [authNotice, setAuthNotice] = useState('');
   const [reports, setReports] = useState(INITIAL_DEMO_REPORTS);
   const [selectedReport, setSelectedReport] = useState(INITIAL_DEMO_REPORTS[0]);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -113,6 +119,49 @@ export default function App() {
 
   const mqttClientRef = useRef(null);
   const demoIdsRef = useRef(new Set(INITIAL_DEMO_REPORTS.map((r) => r.id)));
+
+  // 0. Verifikasi Sesi Login Dashboard Saat Awal Dibuka
+  useEffect(() => {
+    let mounted = true;
+    const verify = async () => {
+      const result = await AuthService.verifySession(config.apiBaseUrl);
+      if (!mounted) return;
+      if (result.authenticated && result.user) {
+        setAuthUser(result.user);
+        setAuthStatus('authenticated');
+        setAuthNotice('');
+      } else {
+        setAuthUser(null);
+        setAuthStatus('unauthenticated');
+        if (result.expired) {
+          setAuthNotice('Sesi login Anda telah berakhir. Silakan masuk kembali.');
+        }
+      }
+    };
+    verify();
+    return () => {
+      mounted = false;
+    };
+  }, [config.apiBaseUrl]);
+
+  const handleLoginSuccess = (user) => {
+    setAuthUser(user);
+    setAuthNotice('');
+    setAuthStatus('authenticated');
+  };
+
+  const handleLogout = async () => {
+    await AuthService.logout(config.apiBaseUrl);
+    if (mqttClientRef.current) {
+      mqttClientRef.current.end(true);
+      mqttClientRef.current = null;
+    }
+    setMqttConnected(false);
+    setAuthUser(null);
+    setAuthNotice('');
+    setAuthStatus('unauthenticated');
+    setIsMobileSidebarOpen(false);
+  };
 
   // 1. Muat Data Historis dari REST API Backend
   const loadHistoricalReports = useCallback(async (baseUrl) => {
@@ -158,8 +207,12 @@ export default function App() {
     }
   }, [config.apiBaseUrl]);
 
-  // 2. Hubungkan ke Broker MQTT over WebSocket
+  // 2. Hubungkan ke Broker MQTT over WebSocket (Hanya saat sudah terautentikasi)
   useEffect(() => {
+    if (authStatus !== 'authenticated') {
+      return undefined;
+    }
+
     loadHistoricalReports();
 
     console.log(`[MQTT] Menghubungkan ke ${config.mqttBrokerUrl}...`);
@@ -286,17 +339,28 @@ export default function App() {
         client.end(true);
       }
     };
-  }, [config.mqttBrokerUrl, config.topicRoadDamage, config.topicGps, config.soundAlerts, config.autoRefreshInterval, loadHistoricalReports]);
+  }, [authStatus, config.mqttBrokerUrl, config.topicRoadDamage, config.topicGps, config.soundAlerts, config.autoRefreshInterval, loadHistoricalReports]);
 
   // 3. Update Status Laporan (Tugaskan / Selesai)
   const handleUpdateStatus = async (reportId, newStatus) => {
     try {
       const url = config.apiBaseUrl.replace(/\/+$/, '');
-      await fetch(`${url}/api/reports/${reportId}/status`, {
+      const res = await fetch(`${url}/api/reports/${reportId}/status`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...AuthService.getAuthHeaders(),
+        },
         body: JSON.stringify({ status: newStatus }),
       });
+
+      if (res.status === 401) {
+        AuthService.clearSession();
+        setAuthUser(null);
+        setAuthNotice('Sesi Anda telah berakhir. Silakan login kembali untuk memperbarui status.');
+        setAuthStatus('unauthenticated');
+        return;
+      }
     } catch (e) {
       console.warn('Fallback status update lokal:', e);
     }
@@ -324,6 +388,25 @@ export default function App() {
 
   const brokerHost = config.mqttBrokerUrl.replace(/^wss?:\/\//, '').split(':')[0];
 
+  if (authStatus === 'checking') {
+    return (
+      <div className="auth-loading-screen">
+        <Loader2 size={28} color="#597D20" className="spin-animation" />
+        <span>Memverifikasi sesi CekJalan Command Center...</span>
+      </div>
+    );
+  }
+
+  if (authStatus !== 'authenticated') {
+    return (
+      <LoginView
+        apiBaseUrl={config.apiBaseUrl}
+        noticeMessage={authNotice}
+        onLoginSuccess={handleLoginSuccess}
+      />
+    );
+  }
+
   return (
     <div style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'row', overflow: 'hidden' }}>
       {/* 1. Full-Height Left Sidebar (100vh) - ONLY ONE CEKJALAN LOGO */}
@@ -337,6 +420,8 @@ export default function App() {
         pendingReportsCount={stats.menunggu}
         isOpenMobile={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        authUser={authUser}
+        onLogout={handleLogout}
       />
 
       {/* 2. Main Workspace (Header on top of content, NEVER above the sidebar) */}
@@ -358,6 +443,8 @@ export default function App() {
           }}
           stats={stats}
           onToggleMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
+          authUser={authUser}
+          onLogout={handleLogout}
         />
 
         {/* Dynamic Main Workspace Content */}
