@@ -287,6 +287,8 @@ function publishToMqtt(topic, payload) {
 let pool = null;
 let isDbConnected = false;
 let hasPostGis = false;
+let isDashboardUsersReady = false;
+let ensureDashboardUsersPromise = null;
 const inMemoryReports = []; // Fallback in-memory jika PostgreSQL tidak aktif
 const inMemoryUsers = [
   {
@@ -301,24 +303,38 @@ const inMemoryUsers = [
 
 async function ensureDashboardUsersTable() {
   if (!pool) return;
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS dashboard_users (
-      id VARCHAR(64) PRIMARY KEY,
-      email VARCHAR(255) NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      name VARCHAR(120) NOT NULL DEFAULT 'Admin CekJalan',
-      role VARCHAR(32) NOT NULL DEFAULT 'admin',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  if (isDashboardUsersReady) return;
+  if (ensureDashboardUsersPromise) {
+    return ensureDashboardUsersPromise;
+  }
+
+  ensureDashboardUsersPromise = (async () => {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS dashboard_users (
+        id VARCHAR(64) PRIMARY KEY,
+        email VARCHAR(255) NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        name VARCHAR(120) NOT NULL DEFAULT 'Admin CekJalan',
+        role VARCHAR(32) NOT NULL DEFAULT 'admin',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await pool.query(
+      `INSERT INTO dashboard_users (id, email, password_hash, name, role)
+       VALUES ($1, $2, $3, $4, 'admin')
+       ON CONFLICT (email) DO NOTHING`,
+      ['admin-default-1', DASHBOARD_ADMIN_EMAIL, hashPassword(DASHBOARD_ADMIN_PASSWORD), DASHBOARD_ADMIN_NAME]
     );
-  `);
-  await pool.query(
-    `INSERT INTO dashboard_users (id, email, password_hash, name, role)
-     VALUES ($1, $2, $3, $4, 'admin')
-     ON CONFLICT (email) DO NOTHING`,
-    ['admin-default-1', DASHBOARD_ADMIN_EMAIL, hashPassword(DASHBOARD_ADMIN_PASSWORD), DASHBOARD_ADMIN_NAME]
-  );
-  console.log(`[AUTH] Akun admin dashboard siap (${DASHBOARD_ADMIN_EMAIL})`);
+    isDashboardUsersReady = true;
+    console.log(`[AUTH] Akun admin dashboard siap (${DASHBOARD_ADMIN_EMAIL})`);
+  })();
+
+  try {
+    await ensureDashboardUsersPromise;
+  } finally {
+    ensureDashboardUsersPromise = null;
+  }
 }
 
 async function findDashboardUserByEmail(email) {
@@ -326,12 +342,31 @@ async function findDashboardUserByEmail(email) {
   if (!normalizedEmail) return null;
 
   if (isDbConnected && pool) {
-    const result = await pool.query(
-      'SELECT id, email, password_hash, name, role, created_at FROM dashboard_users WHERE LOWER(email) = $1 LIMIT 1',
-      [normalizedEmail]
-    );
-    if (result.rows.length > 0) {
-      return result.rows[0];
+    if (!isDashboardUsersReady) {
+      await ensureDashboardUsersTable();
+    }
+    try {
+      const result = await pool.query(
+        'SELECT id, email, password_hash, name, role, created_at FROM dashboard_users WHERE LOWER(email) = $1 LIMIT 1',
+        [normalizedEmail]
+      );
+      if (result.rows.length > 0) {
+        return result.rows[0];
+      }
+    } catch (err) {
+      if (err && err.code === '42P01') {
+        isDashboardUsersReady = false;
+        await ensureDashboardUsersTable();
+        const retryResult = await pool.query(
+          'SELECT id, email, password_hash, name, role, created_at FROM dashboard_users WHERE LOWER(email) = $1 LIMIT 1',
+          [normalizedEmail]
+        );
+        if (retryResult.rows.length > 0) {
+          return retryResult.rows[0];
+        }
+      } else {
+        throw err;
+      }
     }
   }
   return inMemoryUsers.find((u) => u.email.toLowerCase() === normalizedEmail) || null;
