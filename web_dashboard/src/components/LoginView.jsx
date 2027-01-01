@@ -274,6 +274,9 @@ export default function LoginView({ apiBaseUrl, noticeMessage = '', onLoginSucce
             <span className="login-footer-dot">•</span>
             <span>Sesi Terlindungi JWT</span>
           </div>
+          <a href="/" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 7, marginTop: 18, color: '#597D20', fontSize: 12, fontWeight: 700, textDecoration: 'none' }}>
+            <MapPin size={15} /> Buka formulir pelapor warga
+          </a>
         </section>
       </div>
     </div>

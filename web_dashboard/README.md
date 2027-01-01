@@ -47,7 +47,10 @@ cd web_dashboard
 npm install
 npm run dev
 ```
-Akses di browser: `http://localhost:5173`
+Akses formulir pelapor di browser: `http://localhost:5173/`
+
+Dashboard admin tersedia di `http://localhost:5173/admin` dan meminta login operator.
+Browser perlu akses HTTPS (atau localhost saat development) untuk memberikan lokasi GPS.
 
 ---
 
@@ -63,5 +66,11 @@ Container yang akan berjalan otomatis:
 2. **`cekjalan-backend`** (Port `3000`): Node.js Express REST API & MQTT Publisher.
 3. **`cekjalan-postgis`** (Port `5432`): Database PostgreSQL 16 + PostGIS 3.4 dengan inisialisasi skema spasial otomatis.
 
-Akses dashboard di browser jaringan lokal (LAN) Home Server Anda:
-`http://<IP-HOME-SERVER>:8080` (Contoh: `http://192.168.1.100:8080`)
+Akses formulir pelapor di browser jaringan lokal (LAN) Home Server Anda:
+`http://<IP-HOME-SERVER>:8080/` (Contoh: `http://192.168.1.100:8080/`)
+
+Dashboard admin dapat dibuka melalui `http://<IP-HOME-SERVER>:8080/admin`.
+Untuk akses internet, gunakan domain HTTPS agar GPS tersedia.
+
+Jika Cloudflare Tunnel menambahkan hostname `admin.cekjalan.idosiregar.my.id` ke frontend ini,
+hostname tersebut otomatis membuka dashboard admin pada `/`. Hostname utama tetap membuka formulir warga.
